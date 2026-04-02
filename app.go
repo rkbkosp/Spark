@@ -345,28 +345,42 @@ func (a *App) GetProjects() (*ProjectsData, error) {
 	var projects []models.Project
 	models.DB.Order("created_at desc").Find(&projects)
 
-	var takes []models.Take
-	models.DB.Where("status = ?", "Succeeded").Find(&takes)
+	type statsRow struct {
+		ModelID       string
+		ServiceTier   string
+		GenerateAudio bool
+		VideoCount    int
+		TokenUsage    int
+	}
+
+	var rows []statsRow
+	models.DB.Model(&models.Take{}).
+		Select("model_id, service_tier, generate_audio, COUNT(*) AS video_count, COALESCE(SUM(token_usage), 0) AS token_usage").
+		Where("status = ?", "Succeeded").
+		Group("model_id, service_tier, generate_audio").
+		Scan(&rows)
 
 	modelVideoCount := make(map[string]int)
 	var totalTokenUsage int
+	var totalVideos int
 	var totalCost float64
 	var totalSavings float64
 
-	for _, take := range takes {
-		modelVideoCount[take.ModelID]++
-		totalTokenUsage += take.TokenUsage
-		pricePerMillion := config.GetPricePerMillion(take.ModelID, take.ServiceTier, take.GenerateAudio)
-		cost := (float64(take.TokenUsage) / 1000000.0) * pricePerMillion
+	for _, row := range rows {
+		modelVideoCount[row.ModelID] += row.VideoCount
+		totalVideos += row.VideoCount
+		totalTokenUsage += row.TokenUsage
+		pricePerMillion := config.GetPricePerMillion(row.ModelID, row.ServiceTier, row.GenerateAudio)
+		cost := (float64(row.TokenUsage) / 1000000.0) * pricePerMillion
 		totalCost += cost
-		platformPrice := config.GetPlatformPrice(take.ModelID)
+		platformPrice := config.GetPlatformPrice(row.ModelID) * float64(row.VideoCount)
 		totalSavings += (platformPrice - cost)
 	}
 
 	return &ProjectsData{
 		Projects: projects,
 		Stats: ProjectStats{
-			TotalVideos:     len(takes),
+			TotalVideos:     totalVideos,
 			TotalTokenUsage: totalTokenUsage,
 			TotalCost:       totalCost,
 			TotalSavings:    totalSavings,
