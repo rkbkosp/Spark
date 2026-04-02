@@ -776,6 +776,30 @@ export namespace main {
 	    }
 	}
 	
+	export class TextProviderTestResult {
+	    provider: string;
+	    model_id: string;
+	    request: string;
+	    expected: string;
+	    reply: string;
+	    matched: boolean;
+	    elapsed_ms: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TextProviderTestResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
+	        this.model_id = source["model_id"];
+	        this.request = source["request"];
+	        this.expected = source["expected"];
+	        this.reply = source["reply"];
+	        this.matched = source["matched"];
+	        this.elapsed_ms = source["elapsed_ms"];
+	    }
+	}
 	export class UpdateAssetCatalogParams {
 	    catalog_id: number;
 	    name: string;

@@ -64,6 +64,8 @@ export function SelectStoryboardSourceFile():Promise<main.StoryboardSourceFile>;
 
 export function SplitShot(arg1:main.SplitShotParams):Promise<number>;
 
+export function TestTextProcessing(arg1:main.AppSettings):Promise<main.TextProviderTestResult>;
+
 export function ToggleAssetVersionGood(arg1:number):Promise<boolean>;
 
 export function ToggleGoodTake(arg1:number):Promise<boolean>;

@@ -64,6 +64,43 @@
                   :placeholder="t('settings.text.custom_api_key.placeholder')"
                 />
               </template>
+
+              <div class="rounded border border-zinc-800 bg-zinc-950/50 p-3 space-y-2">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="text-xs text-zinc-500">{{ t('settings.text.test.desc') }}</div>
+                  <n-button size="small" secondary :loading="textTestLoading" @click="handleTestTextProcessing">
+                    {{ t('settings.text.test.action') }}
+                  </n-button>
+                </div>
+
+                <div v-if="textTestError" class="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 whitespace-pre-wrap">
+                  {{ textTestError }}
+                </div>
+
+                <div
+                  v-else-if="textTestResult"
+                  class="rounded border px-3 py-2 space-y-2"
+                  :class="textTestResult.matched ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-amber-500/40 bg-amber-500/10'"
+                >
+                  <div class="flex items-center justify-between gap-3">
+                    <div
+                      class="text-xs font-medium"
+                      :class="textTestResult.matched ? 'text-emerald-200' : 'text-amber-200'"
+                    >
+                      {{ textTestResult.matched ? t('settings.text.test.status.ok') : t('settings.text.test.status.unexpected') }}
+                    </div>
+                    <div class="text-xs text-zinc-400">{{ t('settings.text.test.elapsed', { ms: textTestResult.elapsed_ms }) }}</div>
+                  </div>
+                  <div class="text-xs text-zinc-300">
+                    {{ t('settings.text.test.provider_model', { provider: formatTextProviderLabel(textTestResult.provider), model: textTestResult.model_id || '-' }) }}
+                  </div>
+                  <div class="grid grid-cols-1 gap-1 text-xs">
+                    <div class="text-zinc-400">{{ t('settings.text.test.request', { text: textTestResult.request }) }}</div>
+                    <div class="text-zinc-400">{{ t('settings.text.test.expected', { text: textTestResult.expected }) }}</div>
+                    <div class="rounded bg-zinc-950/60 px-2 py-2 text-sm text-zinc-100 break-words whitespace-pre-wrap">{{ textTestResult.reply || '-' }}</div>
+                  </div>
+                </div>
+              </div>
             </section>
 
             <section class="rounded border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
@@ -99,7 +136,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterView } from 'vue-router';
 import {
   NButton,
@@ -122,6 +159,9 @@ import { themeOverrides } from '@/theme.js';
 const settingsVisible = ref(false);
 const language = ref(getLanguage());
 const settingsStore = useAppSettingsStore();
+const textTestLoading = ref(false);
+const textTestResult = ref(null);
+const textTestError = ref('');
 
 const langOptions = [
   { label: 'English', value: 'en' },
@@ -150,6 +190,19 @@ function handleLanguageChange(next) {
   window.location.reload();
 }
 
+function resetTextTestState() {
+  textTestResult.value = null;
+  textTestError.value = '';
+}
+
+function formatTextProviderLabel(provider) {
+  const normalized = String(provider || '').trim().toLowerCase();
+  if (normalized === 'openai_compatible') return t('settings.text.custom_interface.openai');
+  if (normalized === 'claude') return t('settings.text.custom_interface.claude');
+  if (normalized === 'ark_custom' || normalized === 'ark_default') return t('settings.text.mode.volcengine');
+  return provider || '-';
+}
+
 async function loadSettingsSilently(force = false) {
   try {
     await settingsStore.loadSettings(force);
@@ -161,6 +214,7 @@ async function loadSettingsSilently(force = false) {
 async function openSettings() {
   settingsVisible.value = true;
   await loadSettingsSilently(true);
+  resetTextTestState();
 }
 
 async function handleSaveSettings() {
@@ -173,9 +227,49 @@ async function handleSaveSettings() {
   }
 }
 
+async function handleTestTextProcessing() {
+  textTestLoading.value = true;
+  textTestError.value = '';
+  textTestResult.value = null;
+  try {
+    const payload = JSON.parse(JSON.stringify(settingsStore.settings || {}));
+    const result = await window.go.main.App.TestTextProcessing(payload);
+    textTestResult.value = result || null;
+    if (result?.matched) {
+      appMessage.success(t('settings.text.test.toast.ok', { ms: result.elapsed_ms }));
+    } else {
+      appMessage.warning(t('settings.text.test.toast.unexpected'));
+    }
+  } catch (err) {
+    textTestError.value = String(err?.message || err || t('settings.text.test.toast.failed'));
+    appMessage.error(textTestError.value);
+  } finally {
+    textTestLoading.value = false;
+  }
+}
+
 function handleOpenSettingsEvent() {
   openSettings();
 }
+
+watch(
+  () => [
+    settingsStore.settings.text.mode,
+    settingsStore.settings.text.model,
+    settingsStore.settings.text.volc_key_source,
+    settingsStore.settings.text.volc_api_key,
+    settingsStore.settings.text.custom_interface,
+    settingsStore.settings.text.custom_base_url,
+    settingsStore.settings.text.custom_api_key,
+    settingsStore.settings.image.api_key,
+    settingsStore.settings.video.api_key,
+  ],
+  () => {
+    if (!textTestLoading.value) {
+      resetTextTestState();
+    }
+  },
+);
 
 onMounted(() => {
   loadSettingsSilently();

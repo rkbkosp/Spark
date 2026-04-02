@@ -126,6 +126,10 @@ export function SplitShot(arg1) {
   return window['go']['main']['App']['SplitShot'](arg1);
 }
 
+export function TestTextProcessing(arg1) {
+  return window['go']['main']['App']['TestTextProcessing'](arg1);
+}
+
 export function ToggleAssetVersionGood(arg1) {
   return window['go']['main']['App']['ToggleAssetVersionGood'](arg1);
 }

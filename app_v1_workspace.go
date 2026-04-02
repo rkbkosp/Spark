@@ -251,6 +251,16 @@ type resolvedLLMConfig struct {
 	ModelID  string
 }
 
+type TextProviderTestResult struct {
+	Provider  string `json:"provider"`
+	ModelID   string `json:"model_id"`
+	Request   string `json:"request"`
+	Expected  string `json:"expected"`
+	Reply     string `json:"reply"`
+	Matched   bool   `json:"matched"`
+	ElapsedMS int64  `json:"elapsed_ms"`
+}
+
 // ============================================================
 // Workspace Query
 // ============================================================
@@ -2256,6 +2266,95 @@ func (a *App) resolveStoryboardDecomposeConfig(params DecomposeStoryboardParams)
 	}, nil
 }
 
+func resolveTextConfigFromSettings(settings AppSettings) (*resolvedLLMConfig, error) {
+	modelID := strings.TrimSpace(settings.Text.Model)
+	if modelID == "" {
+		modelID = getDefaultLLMModel()
+	}
+
+	if normalizeTextMode(settings.Text.Mode) == textModeCustom {
+		customInterface := normalizeTextCustomInterface(settings.Text.CustomInterface)
+		customAPIKey := strings.TrimSpace(settings.Text.CustomAPIKey)
+		customBaseURL := strings.TrimSpace(settings.Text.CustomBaseURL)
+		if customAPIKey == "" {
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 未配置文本处理自定义 API Key：请先在【设置】的“文本”分组中填写")
+		}
+		if customBaseURL == "" {
+			return nil, fmt.Errorf("[E_BASEURL_EMPTY] 未配置文本处理 Base URL：请先在【设置】的“文本”分组中填写")
+		}
+		return &resolvedLLMConfig{
+			Provider: customInterface,
+			APIKey:   customAPIKey,
+			BaseURL:  customBaseURL,
+			ModelID:  modelID,
+		}, nil
+	}
+
+	keySource := normalizeTextVolcKeySource(settings.Text.VolcKeySource)
+	resolvedAPIKey := ""
+	switch keySource {
+	case textVolcKeySourceVideo:
+		resolvedAPIKey = strings.TrimSpace(settings.Video.APIKey)
+	case textVolcKeySourceManual:
+		resolvedAPIKey = strings.TrimSpace(settings.Text.VolcAPIKey)
+	default:
+		resolvedAPIKey = strings.TrimSpace(settings.Image.APIKey)
+	}
+	if resolvedAPIKey == "" {
+		switch keySource {
+		case textVolcKeySourceVideo:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“复用出视频 API Key”，但视频 API Key 尚未填写：请先在【设置】中补全")
+		case textVolcKeySourceManual:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“手动输入火山引擎 API Key”，但该 Key 尚未填写：请先在【设置】中补全")
+		default:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“复用出图 API Key”，但出图 API Key 尚未填写：请先在【设置】中补全")
+		}
+	}
+
+	return &resolvedLLMConfig{
+		Provider: "ark_custom",
+		APIKey:   resolvedAPIKey,
+		BaseURL:  services.DefaultArkBaseURL,
+		ModelID:  modelID,
+	}, nil
+}
+
+func normalizeHelloReply(value string) string {
+	trimmed := strings.TrimSpace(value)
+	trimmed = strings.Trim(trimmed, "`\"'“”‘’")
+	trimmed = strings.TrimSpace(trimmed)
+	trimmed = strings.Trim(trimmed, ".,!?;:，。！？；：")
+	return strings.ToLower(strings.TrimSpace(trimmed))
+}
+
+func (a *App) TestTextProcessing(settings AppSettings) (*TextProviderTestResult, error) {
+	cfg, err := resolveTextConfigFromSettings(settings)
+	if err != nil {
+		return nil, err
+	}
+
+	requestText := "hello"
+	expectedText := "hello"
+	systemPrompt := "You are a text connectivity test assistant. Reply with exactly hello in plain text. Do not add any other words, punctuation, markdown, or explanation."
+
+	startedAt := time.Now()
+	reply, err := a.requestPlainTextLLM(cfg.Provider, cfg.APIKey, cfg.BaseURL, cfg.ModelID, systemPrompt, requestText)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &TextProviderTestResult{
+		Provider:  cfg.Provider,
+		ModelID:   cfg.ModelID,
+		Request:   requestText,
+		Expected:  expectedText,
+		Reply:     strings.TrimSpace(reply),
+		Matched:   normalizeHelloReply(reply) == expectedText,
+		ElapsedMS: time.Since(startedAt).Milliseconds(),
+	}
+	return result, nil
+}
+
 func entityRefSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "array",
@@ -2359,6 +2458,85 @@ func requestWithArkClient(client *arkruntime.Client, modelID string, systemPromp
 				Strict:      true,
 			},
 		},
+	}
+
+	resp, err := client.CreateChatCompletion(context.Background(), req)
+	if err != nil {
+		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（Ark, model=%s）：%w", modelID, err)
+	}
+	if len(resp.Choices) == 0 || resp.Choices[0] == nil || resp.Choices[0].Message.Content == nil || resp.Choices[0].Message.Content.StringValue == nil {
+		return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（Ark, model=%s）", modelID)
+	}
+	return strings.TrimSpace(*resp.Choices[0].Message.Content.StringValue), nil
+}
+
+func (a *App) requestPlainTextLLM(provider string, apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string) (string, error) {
+	switch provider {
+	case "ark_default":
+		if !a.HasAPIKey() {
+			return "", fmt.Errorf("[E_APIKEY_MISSING] 未配置 API Key：请先在右上角【设置】填写")
+		}
+		return requestWithArkClientPlainText(a.volcService.BuildClient(a.GetSavedAPIKey()), modelID, systemPrompt, userPrompt)
+	case "ark_custom":
+		key := strings.TrimSpace(apiKey)
+		if key == "" {
+			return "", fmt.Errorf("[E_APIKEY_EMPTY] 火山引擎模式需要填写 API Key")
+		}
+		url := strings.TrimSpace(baseURL)
+		if url == "" {
+			url = services.DefaultArkBaseURL
+		}
+		client := arkruntime.NewClientWithApiKey(
+			key,
+			arkruntime.WithBaseUrl(url),
+		)
+		return requestWithArkClientPlainText(client, modelID, systemPrompt, userPrompt)
+	case "openai_compatible":
+		key := strings.TrimSpace(apiKey)
+		url := strings.TrimSpace(baseURL)
+		if key == "" {
+			return "", fmt.Errorf("[E_APIKEY_EMPTY] OpenAI Compatible 模式需要填写 API Key")
+		}
+		if url == "" {
+			return "", fmt.Errorf("[E_BASEURL_EMPTY] OpenAI Compatible 模式需要填写 Base URL")
+		}
+		return requestWithOpenAICompatiblePlainText(key, url, modelID, systemPrompt, userPrompt)
+	case "claude":
+		key := strings.TrimSpace(apiKey)
+		url := strings.TrimSpace(baseURL)
+		if key == "" {
+			return "", fmt.Errorf("[E_APIKEY_EMPTY] Claude 模式需要填写 API Key")
+		}
+		if url == "" {
+			return "", fmt.Errorf("[E_BASEURL_EMPTY] Claude 模式需要填写 Base URL")
+		}
+		return requestWithClaudeCompatiblePlainText(key, url, modelID, systemPrompt, userPrompt)
+	default:
+		return "", fmt.Errorf("unsupported provider: %s", provider)
+	}
+}
+
+func requestWithArkClientPlainText(client *arkruntime.Client, modelID string, systemPrompt string, userPrompt string) (string, error) {
+	if client == nil {
+		return "", fmt.Errorf("LLM 客户端未初始化")
+	}
+	req := model.CreateChatCompletionRequest{
+		Model: modelID,
+		Messages: []*model.ChatCompletionMessage{
+			{
+				Role: "system",
+				Content: &model.ChatCompletionMessageContent{
+					StringValue: volcengine.String(systemPrompt),
+				},
+			},
+			{
+				Role: "user",
+				Content: &model.ChatCompletionMessageContent{
+					StringValue: volcengine.String(userPrompt),
+				},
+			},
+		},
+		Temperature: volcengine.Float32(0),
 	}
 
 	resp, err := client.CreateChatCompletion(context.Background(), req)
@@ -2484,6 +2662,105 @@ func requestWithOpenAICompatible(apiKey string, baseURL string, modelID string, 
 	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
 }
 
+func requestWithOpenAICompatiblePlainText(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string) (string, error) {
+	type openAIMessage struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	payload := map[string]interface{}{
+		"model": modelID,
+		"messages": []openAIMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		"temperature": 0,
+	}
+
+	requestBody, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（OpenAI Compatible, model=%s）：%w", modelID, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("读取 LLM 响应失败：%w", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("解析 OpenAI Compatible 响应失败：%w", err)
+	}
+
+	if resp.StatusCode >= 300 {
+		if errObj, ok := parsed["error"].(map[string]interface{}); ok {
+			if msg, ok := errObj["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				code := "E_PROVIDER_HTTP"
+				switch resp.StatusCode {
+				case 401, 403:
+					code = "E_HTTP_401"
+				case 429:
+					code = "E_HTTP_429"
+				}
+				return "", fmt.Errorf("[%s] 提供方返回错误（HTTP %d）：%s", code, resp.StatusCode, msg)
+			}
+		}
+		code := "E_PROVIDER_HTTP"
+		switch resp.StatusCode {
+		case 401, 403:
+			code = "E_HTTP_401"
+		case 429:
+			code = "E_HTTP_429"
+		}
+		return "", fmt.Errorf("[%s] 提供方返回错误：HTTP %d", code, resp.StatusCode)
+	}
+
+	choices, ok := parsed["choices"].([]interface{})
+	if !ok || len(choices) == 0 {
+		return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
+	}
+	choice, _ := choices[0].(map[string]interface{})
+	message, _ := choice["message"].(map[string]interface{})
+	contentValue, exists := message["content"]
+	if !exists {
+		return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
+	}
+
+	if text, ok := contentValue.(string); ok {
+		return strings.TrimSpace(text), nil
+	}
+	if parts, ok := contentValue.([]interface{}); ok {
+		var out strings.Builder
+		for _, p := range parts {
+			partMap, _ := p.(map[string]interface{})
+			if partMap == nil {
+				continue
+			}
+			if t, _ := partMap["type"].(string); t == "text" {
+				if txt, _ := partMap["text"].(string); txt != "" {
+					out.WriteString(txt)
+				}
+			}
+		}
+		result := strings.TrimSpace(out.String())
+		if result != "" {
+			return result, nil
+		}
+	}
+
+	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
+}
+
 func requestWithClaudeCompatible(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string, schema map[string]interface{}) (string, error) {
 	payload := map[string]interface{}{
 		"model":       modelID,
@@ -2570,6 +2847,88 @@ func requestWithClaudeCompatible(apiKey string, baseURL string, modelID string, 
 		if item.Type == "text" && strings.TrimSpace(item.Text) != "" {
 			return strings.TrimSpace(item.Text), nil
 		}
+	}
+
+	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（Claude, model=%s）", modelID)
+}
+
+func requestWithClaudeCompatiblePlainText(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string) (string, error) {
+	payload := map[string]interface{}{
+		"model":       modelID,
+		"max_tokens":  128,
+		"temperature": 0,
+		"system":      systemPrompt,
+		"messages": []map[string]interface{}{
+			{
+				"role": "user",
+				"content": []map[string]interface{}{
+					{
+						"type": "text",
+						"text": userPrompt,
+					},
+				},
+			},
+		},
+	}
+
+	requestBody, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(baseURL, "/") + "/messages"
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("Content-Type", "application/json")
+
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（Claude, model=%s）：%w", modelID, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("读取 Claude 响应失败：%w", err)
+	}
+
+	var parsed struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("解析 Claude 响应失败：%w", err)
+	}
+
+	if resp.StatusCode >= 300 {
+		if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+			code := "E_PROVIDER_HTTP"
+			switch resp.StatusCode {
+			case 401, 403:
+				code = "E_HTTP_401"
+			case 429:
+				code = "E_HTTP_429"
+			}
+			return "", fmt.Errorf("[%s] 提供方返回错误（HTTP %d）：%s", code, resp.StatusCode, parsed.Error.Message)
+		}
+		return "", fmt.Errorf("[E_PROVIDER_HTTP] Claude 提供方返回错误（HTTP %d）", resp.StatusCode)
+	}
+
+	var out strings.Builder
+	for _, item := range parsed.Content {
+		if item.Type == "text" && strings.TrimSpace(item.Text) != "" {
+			out.WriteString(item.Text)
+		}
+	}
+	result := strings.TrimSpace(out.String())
+	if result != "" {
+		return result, nil
 	}
 
 	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（Claude, model=%s）", modelID)
