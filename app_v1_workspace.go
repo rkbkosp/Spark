@@ -61,6 +61,7 @@ type AssetCatalogResponse struct {
 	Name         string                 `json:"name"`
 	Prompt       string                 `json:"prompt"`
 	StoryboardID *uint                  `json:"storyboard_id,omitempty"`
+	VersionCount int                    `json:"version_count"`
 	Versions     []AssetVersionResponse `json:"versions"`
 	Active       *AssetVersionResponse  `json:"active"`
 	UpdatedAt    time.Time              `json:"updated_at"`
@@ -97,9 +98,12 @@ type V1ShotData struct {
 	SoundDesign       string                     `json:"sound_design"`
 	EstimatedDuration int                        `json:"estimated_duration"`
 	DurationFine      int                        `json:"duration_fine"`
+	TakeCount         int                        `json:"take_count"`
 	Takes             []TakeResponse             `json:"takes"`
 	ActiveTake        *TakeResponse              `json:"active_take"`
+	StartFrameCount   int                        `json:"start_frame_count"`
 	StartFrames       []ShotFrameVersionResponse `json:"start_frames"`
+	EndFrameCount     int                        `json:"end_frame_count"`
 	EndFrames         []ShotFrameVersionResponse `json:"end_frames"`
 	ActiveStartFrame  *ShotFrameVersionResponse  `json:"active_start_frame"`
 	ActiveEndFrame    *ShotFrameVersionResponse  `json:"active_end_frame"`
@@ -229,9 +233,7 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 	}
 
 	var storyboards []models.Storyboard
-	if err := models.DB.Preload("Takes", func(db *gorm.DB) *gorm.DB {
-		return db.Order("created_at asc")
-	}).Where("project_id = ?", projectID).Order("shot_order asc, id asc").Find(&storyboards).Error; err != nil {
+	if err := models.DB.Where("project_id = ?", projectID).Order("shot_order asc, id asc").Find(&storyboards).Error; err != nil {
 		return nil, err
 	}
 
@@ -240,42 +242,35 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 		storyboardIDs = append(storyboardIDs, sb.ID)
 	}
 
-	frameMap := map[uint]map[string][]models.ShotFrameVersion{}
-	if len(storyboardIDs) > 0 {
-		var frames []models.ShotFrameVersion
-		models.DB.Where("storyboard_id IN ?", storyboardIDs).Order("frame_type asc, version_no asc, created_at asc").Find(&frames)
-		for _, f := range frames {
-			if _, ok := frameMap[f.StoryboardID]; !ok {
-				frameMap[f.StoryboardID] = map[string][]models.ShotFrameVersion{}
-			}
-			frameMap[f.StoryboardID][f.FrameType] = append(frameMap[f.StoryboardID][f.FrameType], f)
-		}
-	}
+	takeCounts := loadTakeCounts(storyboardIDs)
+	activeTakeMap := loadActiveTakes(storyboardIDs)
+	frameCounts := loadShotFrameCounts(storyboardIDs)
+	activeFrameMap := loadActiveShotFrames(storyboardIDs)
 
 	shotList := make([]V1ShotData, 0, len(storyboards))
 	for _, sb := range storyboards {
-		takes := make([]TakeResponse, 0, len(sb.Takes))
-		for i := range sb.Takes {
-			takes = append(takes, takeToResponse(&sb.Takes[i]))
-		}
-
 		var activeTake *TakeResponse
-		if len(takes) > 0 {
-			for i := len(takes) - 1; i >= 0; i-- {
-				if takes[i].IsGood {
-					t := takes[i]
-					activeTake = &t
-					break
-				}
-			}
-			if activeTake == nil {
-				t := takes[len(takes)-1]
-				activeTake = &t
-			}
+		takes := make([]TakeResponse, 0, 1)
+		if take, ok := activeTakeMap[sb.ID]; ok {
+			resp := takeToResponse(&take)
+			takes = append(takes, resp)
+			activeTake = &resp
 		}
 
-		startFrames := toFrameVersionResponses(frameMap[sb.ID]["start"])
-		endFrames := toFrameVersionResponses(frameMap[sb.ID]["end"])
+		startFrames := make([]ShotFrameVersionResponse, 0, 1)
+		endFrames := make([]ShotFrameVersionResponse, 0, 1)
+		var activeStartFrame *ShotFrameVersionResponse
+		if frame, ok := activeFrameMap[sb.ID]["start"]; ok {
+			resp := toShotFrameVersionResponse(frame)
+			startFrames = append(startFrames, resp)
+			activeStartFrame = &resp
+		}
+		var activeEndFrame *ShotFrameVersionResponse
+		if frame, ok := activeFrameMap[sb.ID]["end"]; ok {
+			resp := toShotFrameVersionResponse(frame)
+			endFrames = append(endFrames, resp)
+			activeEndFrame = &resp
+		}
 
 		shot := V1ShotData{
 			ID:                sb.ID,
@@ -294,28 +289,40 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 			SoundDesign:       sb.SoundDesign,
 			EstimatedDuration: normalizeDuration(sb.EstimatedDuration),
 			DurationFine:      sb.DurationFine,
+			TakeCount:         takeCounts[sb.ID],
 			Takes:             takes,
 			ActiveTake:        activeTake,
+			StartFrameCount:   frameCounts[sb.ID]["start"],
 			StartFrames:       startFrames,
+			EndFrameCount:     frameCounts[sb.ID]["end"],
 			EndFrames:         endFrames,
-			ActiveStartFrame:  chooseActiveFrame(startFrames),
-			ActiveEndFrame:    chooseActiveFrame(endFrames),
+			ActiveStartFrame:  activeStartFrame,
+			ActiveEndFrame:    activeEndFrame,
 		}
 		shotList = append(shotList, shot)
 	}
 
 	var catalogs []models.AssetCatalog
-	if err := models.DB.Preload("Versions", func(db *gorm.DB) *gorm.DB {
-		return db.Order("version_no asc, created_at asc")
-	}).Where("project_id = ?", projectID).Order("asset_type asc, asset_code asc, id asc").Find(&catalogs).Error; err != nil {
+	if err := models.DB.Where("project_id = ?", projectID).Order("asset_type asc, asset_code asc, id asc").Find(&catalogs).Error; err != nil {
 		return nil, err
 	}
 
+	catalogIDs := make([]uint, 0, len(catalogs))
+	for _, catalog := range catalogs {
+		catalogIDs = append(catalogIDs, catalog.ID)
+	}
+
+	assetVersionCounts := loadAssetVersionCounts(catalogIDs)
+	activeAssetVersions := loadActiveAssetVersions(catalogIDs)
+
 	assetCatalogs := make([]AssetCatalogResponse, 0, len(catalogs))
 	for _, c := range catalogs {
-		versions := make([]AssetVersionResponse, 0, len(c.Versions))
-		for _, v := range c.Versions {
-			versions = append(versions, toAssetVersionResponse(v))
+		versions := make([]AssetVersionResponse, 0, 1)
+		var active *AssetVersionResponse
+		if version, ok := activeAssetVersions[c.ID]; ok {
+			resp := toAssetVersionResponse(version)
+			versions = append(versions, resp)
+			active = &resp
 		}
 
 		catalogResp := AssetCatalogResponse{
@@ -326,8 +333,9 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 			Name:         c.Name,
 			Prompt:       c.Prompt,
 			StoryboardID: c.StoryboardID,
+			VersionCount: assetVersionCounts[c.ID],
 			Versions:     versions,
-			Active:       chooseActiveAssetVersion(versions),
+			Active:       active,
 			UpdatedAt:    c.UpdatedAt,
 		}
 		assetCatalogs = append(assetCatalogs, catalogResp)
@@ -348,6 +356,37 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 		LLMModelDefault:      getDefaultLLMModel(),
 		ImageModelDefault:    defaultImageModelID,
 	}, nil
+}
+
+func (a *App) ListShotFrames(storyboardID uint, frameType string) ([]ShotFrameVersionResponse, error) {
+	frameType = normalizeFrameType(frameType)
+	if frameType == "" {
+		return nil, fmt.Errorf("frame_type must be start or end")
+	}
+
+	var frames []models.ShotFrameVersion
+	if err := models.DB.Where("storyboard_id = ? AND frame_type = ?", storyboardID, frameType).
+		Order("version_no asc, created_at asc").
+		Find(&frames).Error; err != nil {
+		return nil, fmt.Errorf("加载分镜帧列表失败：%w", err)
+	}
+
+	return toFrameVersionResponses(frames), nil
+}
+
+func (a *App) ListAssetVersions(catalogID uint) ([]AssetVersionResponse, error) {
+	var versions []models.AssetVersion
+	if err := models.DB.Where("catalog_id = ?", catalogID).
+		Order("version_no asc, created_at asc").
+		Find(&versions).Error; err != nil {
+		return nil, fmt.Errorf("加载资产版本列表失败：%w", err)
+	}
+
+	result := make([]AssetVersionResponse, 0, len(versions))
+	for _, version := range versions {
+		result = append(result, toAssetVersionResponse(version))
+	}
+	return result, nil
 }
 
 // ============================================================
@@ -1559,6 +1598,169 @@ func toFrameVersionResponses(frames []models.ShotFrameVersion) []ShotFrameVersio
 		out = append(out, toShotFrameVersionResponse(f))
 	}
 	return out
+}
+
+func loadTakeCounts(storyboardIDs []uint) map[uint]int {
+	counts := map[uint]int{}
+	if len(storyboardIDs) == 0 {
+		return counts
+	}
+
+	type row struct {
+		StoryboardID uint
+		Count        int
+	}
+
+	var rows []row
+	models.DB.Model(&models.Take{}).
+		Select("storyboard_id, COUNT(*) AS count").
+		Where("storyboard_id IN ?", storyboardIDs).
+		Group("storyboard_id").
+		Scan(&rows)
+
+	for _, item := range rows {
+		counts[item.StoryboardID] = item.Count
+	}
+	return counts
+}
+
+func loadActiveTakes(storyboardIDs []uint) map[uint]models.Take {
+	result := map[uint]models.Take{}
+	if len(storyboardIDs) == 0 {
+		return result
+	}
+
+	var takes []models.Take
+	models.DB.Raw(`
+		SELECT *
+		FROM (
+			SELECT
+				takes.*,
+				ROW_NUMBER() OVER (
+					PARTITION BY storyboard_id
+					ORDER BY CASE WHEN is_good THEN 0 ELSE 1 END, created_at DESC, id DESC
+				) AS rn
+			FROM takes
+			WHERE storyboard_id IN ?
+		) ranked
+		WHERE rn = 1
+	`, storyboardIDs).Scan(&takes)
+
+	for _, take := range takes {
+		result[take.StoryboardID] = take
+	}
+	return result
+}
+
+func loadShotFrameCounts(storyboardIDs []uint) map[uint]map[string]int {
+	counts := map[uint]map[string]int{}
+	if len(storyboardIDs) == 0 {
+		return counts
+	}
+
+	type row struct {
+		StoryboardID uint
+		FrameType    string
+		Count        int
+	}
+
+	var rows []row
+	models.DB.Model(&models.ShotFrameVersion{}).
+		Select("storyboard_id, frame_type, COUNT(*) AS count").
+		Where("storyboard_id IN ?", storyboardIDs).
+		Group("storyboard_id, frame_type").
+		Scan(&rows)
+
+	for _, item := range rows {
+		if _, ok := counts[item.StoryboardID]; !ok {
+			counts[item.StoryboardID] = map[string]int{}
+		}
+		counts[item.StoryboardID][item.FrameType] = item.Count
+	}
+	return counts
+}
+
+func loadActiveShotFrames(storyboardIDs []uint) map[uint]map[string]models.ShotFrameVersion {
+	result := map[uint]map[string]models.ShotFrameVersion{}
+	if len(storyboardIDs) == 0 {
+		return result
+	}
+
+	var frames []models.ShotFrameVersion
+	models.DB.Raw(`
+		SELECT *
+		FROM (
+			SELECT
+				shot_frame_versions.*,
+				ROW_NUMBER() OVER (
+					PARTITION BY storyboard_id, frame_type
+					ORDER BY CASE WHEN is_good THEN 0 ELSE 1 END, version_no DESC, created_at DESC, id DESC
+				) AS rn
+			FROM shot_frame_versions
+			WHERE storyboard_id IN ?
+		) ranked
+		WHERE rn = 1
+	`, storyboardIDs).Scan(&frames)
+
+	for _, frame := range frames {
+		if _, ok := result[frame.StoryboardID]; !ok {
+			result[frame.StoryboardID] = map[string]models.ShotFrameVersion{}
+		}
+		result[frame.StoryboardID][frame.FrameType] = frame
+	}
+	return result
+}
+
+func loadAssetVersionCounts(catalogIDs []uint) map[uint]int {
+	counts := map[uint]int{}
+	if len(catalogIDs) == 0 {
+		return counts
+	}
+
+	type row struct {
+		CatalogID uint
+		Count     int
+	}
+
+	var rows []row
+	models.DB.Model(&models.AssetVersion{}).
+		Select("catalog_id, COUNT(*) AS count").
+		Where("catalog_id IN ?", catalogIDs).
+		Group("catalog_id").
+		Scan(&rows)
+
+	for _, item := range rows {
+		counts[item.CatalogID] = item.Count
+	}
+	return counts
+}
+
+func loadActiveAssetVersions(catalogIDs []uint) map[uint]models.AssetVersion {
+	result := map[uint]models.AssetVersion{}
+	if len(catalogIDs) == 0 {
+		return result
+	}
+
+	var versions []models.AssetVersion
+	models.DB.Raw(`
+		SELECT *
+		FROM (
+			SELECT
+				asset_versions.*,
+				ROW_NUMBER() OVER (
+					PARTITION BY catalog_id
+					ORDER BY CASE WHEN is_good THEN 0 ELSE 1 END, version_no DESC, created_at DESC, id DESC
+				) AS rn
+			FROM asset_versions
+			WHERE catalog_id IN ?
+		) ranked
+		WHERE rn = 1
+	`, catalogIDs).Scan(&versions)
+
+	for _, version := range versions {
+		result[version.CatalogID] = version
+	}
+	return result
 }
 
 func nextAssetVersionNo(catalogID uint) int {

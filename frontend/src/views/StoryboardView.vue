@@ -132,9 +132,20 @@
                   <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('btn.generate') }}</n-button>
                   <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('workbench.retry_draw') }}</n-button>
                 </div>
+                <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                  <span>{{ historySummary(catalog.versions?.length || 0, catalog.version_count || 0) }}</span>
+                  <n-button
+                    v-if="(catalog.version_count || 0) > 1"
+                    size="tiny"
+                    tertiary
+                    @click="toggleAssetVersions(catalog.id)"
+                  >
+                    {{ isAssetVersionsExpanded(catalog.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: catalog.version_count }) }}
+                  </n-button>
+                </div>
                 <div class="flex gap-1 flex-wrap">
                   <n-tag
-                    v-for="version in catalog.versions || []"
+                    v-for="version in getDisplayedAssetVersions(catalog)"
                     :key="version.id"
                     :type="version.is_good ? 'success' : 'default'"
                     size="small"
@@ -154,6 +165,17 @@
               <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
                 <div v-for="frameType in ['start','end']" :key="`${shot.id}-${frameType}`" class="panel-surface p-2">
                   <div class="text-xs text-zinc-500 mb-2">{{ frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end') }}</div>
+                  <div class="flex items-center justify-between gap-2 mb-2 text-[11px] text-zinc-500">
+                    <span>{{ historySummary(getFrameVersions(shot, frameType).length, getFrameVersionCount(shot, frameType)) }}</span>
+                    <n-button
+                      v-if="getFrameVersionCount(shot, frameType) > 1"
+                      size="tiny"
+                      tertiary
+                      @click="toggleFrameVersions(shot.id, frameType)"
+                    >
+                      {{ isFrameVersionsExpanded(shot.id, frameType) ? t('workbench.history.collapse') : t('workbench.history.load', { count: getFrameVersionCount(shot, frameType) }) }}
+                    </n-button>
+                  </div>
                   <div class="flex gap-1 flex-wrap mb-2">
                     <n-tag
                       v-for="version in getFrameVersions(shot, frameType)"
@@ -232,8 +254,19 @@
           <h2 class="panel-title mb-2">{{ t('workbench.take_versions') }}</h2>
           <div v-if="!selectedShot" class="text-xs text-zinc-500">{{ t('workbench.no_selected_shot') }}</div>
           <div v-else class="space-y-2">
+            <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <span>{{ historySummary(selectedShot.takes?.length || 0, selectedShot.take_count || 0) }}</span>
+              <n-button
+                v-if="(selectedShot.take_count || 0) > 1"
+                size="tiny"
+                tertiary
+                @click="toggleTakeVersions(selectedShot.id)"
+              >
+                {{ isTakeVersionsExpanded(selectedShot.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: selectedShot.take_count }) }}
+              </n-button>
+            </div>
             <button
-              v-for="take in selectedShot.takes || []"
+              v-for="take in getDisplayedTakes(selectedShot)"
               :key="take.id"
               class="w-full text-left border rounded px-2 py-1.5 text-xs"
               :class="workspace.selectedTake?.id === take.id ? 'border-zinc-500 bg-zinc-800' : 'border-zinc-800 bg-zinc-900'"
@@ -281,6 +314,7 @@ import { t, translateStatus } from '@/i18n.js';
 const route = useRoute();
 const appSettings = useAppSettingsStore();
 const workspace = useWorkspaceStore();
+
 const panelMode = ref('workbench');
 const assetTab = ref('character');
 const isV2 = ref(false);
@@ -322,6 +356,9 @@ const refKeys = ['characters', 'scenes', 'elements', 'styles'];
 
 const assetDraftById = reactive({});
 const frameDraftByKey = reactive({});
+const expandedTakeVersions = reactive({});
+const expandedAssetVersions = reactive({});
+const expandedFrameVersions = reactive({});
 
 const projectId = computed(() => Number(route.params.id || 0));
 const selectedShot = computed(() => workspace.selectedShot);
@@ -392,8 +429,88 @@ function parseMultilineList(value) {
 }
 
 function getFrameVersions(shot, frameType) {
-  if (frameType === 'start') return shot.start_frames || [];
-  return shot.end_frames || [];
+  const versions = frameType === 'start' ? (shot.start_frames || []) : (shot.end_frames || []);
+  if (isFrameVersionsExpanded(shot.id, frameType)) return versions;
+  if (frameType === 'start') return shot.active_start_frame ? [shot.active_start_frame] : versions.slice(-1);
+  return shot.active_end_frame ? [shot.active_end_frame] : versions.slice(-1);
+}
+
+function getFrameVersionCount(shot, frameType) {
+  if (frameType === 'start') return Number(shot.start_frame_count || 0);
+  return Number(shot.end_frame_count || 0);
+}
+
+function getDisplayedAssetVersions(catalog) {
+  const versions = catalog.versions || [];
+  if (isAssetVersionsExpanded(catalog.id)) return versions;
+  return catalog.active ? [catalog.active] : versions.slice(-1);
+}
+
+function getDisplayedTakes(shot) {
+  const takes = shot?.takes || [];
+  if (isTakeVersionsExpanded(shot?.id)) return takes;
+  return shot?.active_take ? [shot.active_take] : takes.slice(-1);
+}
+
+function historySummary(loaded, total) {
+  return t('workbench.history.loaded', {
+    loaded: Number(loaded || 0),
+    total: Number(total || 0),
+  });
+}
+
+function takeExpandKey(storyboardId) {
+  return String(storyboardId);
+}
+
+function assetExpandKey(catalogId) {
+  return String(catalogId);
+}
+
+function frameExpandKey(storyboardId, frameType) {
+  return `${storyboardId}:${frameType}`;
+}
+
+function isTakeVersionsExpanded(storyboardId) {
+  return !!expandedTakeVersions[takeExpandKey(storyboardId)];
+}
+
+function isAssetVersionsExpanded(catalogId) {
+  return !!expandedAssetVersions[assetExpandKey(catalogId)];
+}
+
+function isFrameVersionsExpanded(storyboardId, frameType) {
+  return !!expandedFrameVersions[frameExpandKey(storyboardId, frameType)];
+}
+
+async function toggleTakeVersions(storyboardId) {
+  const key = takeExpandKey(storyboardId);
+  if (!expandedTakeVersions[key]) {
+    await workspace.loadTakeVersions(storyboardId);
+    expandedTakeVersions[key] = true;
+    return;
+  }
+  expandedTakeVersions[key] = false;
+}
+
+async function toggleAssetVersions(catalogId) {
+  const key = assetExpandKey(catalogId);
+  if (!expandedAssetVersions[key]) {
+    await workspace.loadAssetVersions(catalogId);
+    expandedAssetVersions[key] = true;
+    return;
+  }
+  expandedAssetVersions[key] = false;
+}
+
+async function toggleFrameVersions(storyboardId, frameType) {
+  const key = frameExpandKey(storyboardId, frameType);
+  if (!expandedFrameVersions[key]) {
+    await workspace.loadShotFrameVersions(storyboardId, frameType);
+    expandedFrameVersions[key] = true;
+    return;
+  }
+  expandedFrameVersions[key] = false;
 }
 
 function initShotDraft(shot) {

@@ -83,6 +83,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       };
     },
 
+
     ensureTakeEvents() {
       if (this.takeEventsBound) return;
       EventsOn(TAKE_UPDATED_EVENT, (payload) => {
@@ -141,6 +142,42 @@ export const useWorkspaceStore = defineStore('workspace', {
       const take = await window.go.main.App.GetTake(Number(takeId));
       this.applyTakeResponse(take);
       return take;
+    },
+
+    async loadTakeVersions(storyboardId) {
+      const shot = this.storyboards.find((item) => Number(item.id) === Number(storyboardId));
+      if (!shot) return [];
+      const takes = await window.go.main.App.ListTakes(Number(storyboardId));
+      shot.takes = takes || [];
+      shot.take_count = Math.max(Number(shot.take_count || 0), shot.takes.length);
+      shot.active_take = pickActiveTake(shot);
+      return shot.takes;
+    },
+
+    async loadShotFrameVersions(storyboardId, frameType) {
+      const shot = this.storyboards.find((item) => Number(item.id) === Number(storyboardId));
+      if (!shot) return [];
+      const frames = await window.go.main.App.ListShotFrames(Number(storyboardId), frameType);
+      if (frameType === 'start') {
+        shot.start_frames = frames || [];
+        shot.start_frame_count = Math.max(Number(shot.start_frame_count || 0), shot.start_frames.length);
+        shot.active_start_frame = shot.start_frames.find((item) => item.is_good) || shot.start_frames[shot.start_frames.length - 1] || null;
+      } else {
+        shot.end_frames = frames || [];
+        shot.end_frame_count = Math.max(Number(shot.end_frame_count || 0), shot.end_frames.length);
+        shot.active_end_frame = shot.end_frames.find((item) => item.is_good) || shot.end_frames[shot.end_frames.length - 1] || null;
+      }
+      return frames || [];
+    },
+
+    async loadAssetVersions(catalogId) {
+      const catalog = this.assetCatalogs.find((item) => Number(item.id) === Number(catalogId));
+      if (!catalog) return [];
+      const versions = await window.go.main.App.ListAssetVersions(Number(catalogId));
+      catalog.versions = versions || [];
+      catalog.version_count = Math.max(Number(catalog.version_count || 0), catalog.versions.length);
+      catalog.active = catalog.versions.find((item) => item.is_good) || catalog.versions[catalog.versions.length - 1] || null;
+      return catalog.versions;
     },
 
     async fetchWorkspace(projectId, options = {}) {
