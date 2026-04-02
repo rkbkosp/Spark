@@ -302,7 +302,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       return result;
     },
 
-    async decomposeStoryboard() {
+    async decomposeStoryboard(settingsOverride = null) {
       const sourceText = (this.decomposeText || '').trim();
       if (!sourceText) throw new Error(t('workspace.source_required'));
       const perfToken = perfStart();
@@ -313,6 +313,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           project_id: this.projectId,
           source_text: sourceText,
           replace_existing: !!this.replaceExistingOnDecompose,
+          settings: settingsOverride || undefined,
         });
         await this.refreshWorkspace(false);
         perfEnd('storyboard.decompose', perfToken, {

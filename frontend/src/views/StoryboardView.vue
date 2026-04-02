@@ -128,9 +128,10 @@
               :placeholder="t('workbench.field.source_text')"
             />
             <div class="flex gap-2">
-              <n-button secondary @click="handleLoadSourceFile">{{ t('workbench.import_file') }}</n-button>
-              <n-button type="primary" @click="handleDecompose">{{ t('workbench.decompose') }}</n-button>
+              <n-button secondary :disabled="decomposeLoading" @click="handleLoadSourceFile">{{ t('workbench.import_file') }}</n-button>
+              <n-button type="primary" :loading="decomposeLoading" @click="handleDecompose">{{ t('workbench.decompose') }}</n-button>
             </div>
+            <div v-if="decomposeLoading" class="text-xs text-amber-200">{{ t('workbench.decompose_running') }}</div>
           </div>
         </section>
       </div>
@@ -504,6 +505,7 @@ const expandedAssetVersions = reactive({});
 const expandedFrameVersions = reactive({});
 const dropTargetStyle = Object.freeze({ '--wails-drop-target': 'drop' });
 const highlightedCatalogId = ref(null);
+const decomposeLoading = ref(false);
 let highlightedCatalogTimer = null;
 
 const projectId = computed(() => Number(route.params.id || 0));
@@ -947,11 +949,19 @@ async function handleLoadSourceFile() {
 }
 
 async function handleDecompose() {
+  if (decomposeLoading.value) return;
+  decomposeLoading.value = true;
   try {
-    await workspace.decomposeStoryboard();
+    if (!appSettings.loaded) {
+      await appSettings.loadSettings();
+    }
+    const settingsSnapshot = JSON.parse(JSON.stringify(appSettings.settings || {}));
+    await workspace.decomposeStoryboard(settingsSnapshot);
     appMessage.success(t('msg.decompose_done'));
   } catch (err) {
     appMessage.error(String(err?.message || err || t('msg.decompose_failed')));
+  } finally {
+    decomposeLoading.value = false;
   }
 }
 

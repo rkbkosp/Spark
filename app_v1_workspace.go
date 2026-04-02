@@ -143,13 +143,14 @@ type StoryboardSourceFile struct {
 }
 
 type DecomposeStoryboardParams struct {
-	ProjectID       uint   `json:"project_id"`
-	SourceText      string `json:"source_text"`
-	LLMModelID      string `json:"llm_model_id"`
-	Provider        string `json:"provider"` // ark_default | ark_custom | openai_compatible
-	APIKey          string `json:"api_key"`
-	BaseURL         string `json:"base_url"`
-	ReplaceExisting bool   `json:"replace_existing"`
+	ProjectID       uint        `json:"project_id"`
+	SourceText      string      `json:"source_text"`
+	LLMModelID      string      `json:"llm_model_id"`
+	Provider        string      `json:"provider"` // ark_default | ark_custom | openai_compatible
+	APIKey          string      `json:"api_key"`
+	BaseURL         string      `json:"base_url"`
+	ReplaceExisting bool        `json:"replace_existing"`
+	Settings        AppSettings `json:"settings"`
 }
 
 type UpdateShotParams struct {
@@ -2211,6 +2212,14 @@ func (a *App) resolveStoryboardDecomposeConfig(params DecomposeStoryboardParams)
 		}, nil
 	}
 
+	if hasAppSettingsOverride(params.Settings) {
+		settings := params.Settings
+		if modelID != "" {
+			settings.Text.Model = modelID
+		}
+		return resolveTextConfigFromSettings(settings)
+	}
+
 	settings := a.getAppSettingsData()
 	if modelID == "" {
 		modelID = strings.TrimSpace(settings.Text.Model)
@@ -2264,6 +2273,37 @@ func (a *App) resolveStoryboardDecomposeConfig(params DecomposeStoryboardParams)
 		BaseURL:  services.DefaultArkBaseURL,
 		ModelID:  modelID,
 	}, nil
+}
+
+func hasAppSettingsOverride(settings AppSettings) bool {
+	if strings.TrimSpace(settings.Text.Mode) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.Model) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.VolcKeySource) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.VolcAPIKey) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.CustomInterface) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.CustomBaseURL) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Text.CustomAPIKey) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Image.APIKey) != "" {
+		return true
+	}
+	if strings.TrimSpace(settings.Video.APIKey) != "" {
+		return true
+	}
+	return false
 }
 
 func resolveTextConfigFromSettings(settings AppSettings) (*resolvedLLMConfig, error) {
@@ -2432,6 +2472,8 @@ func requestWithArkClient(client *arkruntime.Client, modelID string, systemPromp
 	if client == nil {
 		return "", fmt.Errorf("LLM 客户端未初始化")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
 	req := model.CreateChatCompletionRequest{
 		Model: modelID,
 		Messages: []*model.ChatCompletionMessage{
@@ -2460,8 +2502,11 @@ func requestWithArkClient(client *arkruntime.Client, modelID string, systemPromp
 		},
 	}
 
-	resp, err := client.CreateChatCompletion(context.Background(), req)
+	resp, err := client.CreateChatCompletion(ctx, req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", fmt.Errorf("[E_LLM_TIMEOUT] LLM 请求超时（Ark, model=%s）", modelID)
+		}
 		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（Ark, model=%s）：%w", modelID, err)
 	}
 	if len(resp.Choices) == 0 || resp.Choices[0] == nil || resp.Choices[0].Message.Content == nil || resp.Choices[0].Message.Content.StringValue == nil {
@@ -2520,6 +2565,8 @@ func requestWithArkClientPlainText(client *arkruntime.Client, modelID string, sy
 	if client == nil {
 		return "", fmt.Errorf("LLM 客户端未初始化")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 	req := model.CreateChatCompletionRequest{
 		Model: modelID,
 		Messages: []*model.ChatCompletionMessage{
@@ -2539,8 +2586,11 @@ func requestWithArkClientPlainText(client *arkruntime.Client, modelID string, sy
 		Temperature: volcengine.Float32(0),
 	}
 
-	resp, err := client.CreateChatCompletion(context.Background(), req)
+	resp, err := client.CreateChatCompletion(ctx, req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", fmt.Errorf("[E_LLM_TIMEOUT] LLM 请求超时（Ark, model=%s）", modelID)
+		}
 		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（Ark, model=%s）：%w", modelID, err)
 	}
 	if len(resp.Choices) == 0 || resp.Choices[0] == nil || resp.Choices[0].Message.Content == nil || resp.Choices[0].Message.Content.StringValue == nil {
