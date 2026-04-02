@@ -116,6 +116,7 @@ import {
 import { getLanguage, setLanguage, t } from '@/i18n.js';
 import { appMessage } from '@/confirm.js';
 import { useAppSettingsStore } from '@/stores/appSettings';
+import { cleanupTaskNotifications, setupTaskNotifications } from '@/taskNotifications.js';
 import { themeOverrides } from '@/theme.js';
 
 const settingsVisible = ref(false);
@@ -178,10 +179,12 @@ function handleOpenSettingsEvent() {
 
 onMounted(() => {
   loadSettingsSilently();
+  setupTaskNotifications();
   window.addEventListener('spark:open-settings', handleOpenSettingsEvent);
 });
 
 onUnmounted(() => {
   window.removeEventListener('spark:open-settings', handleOpenSettingsEvent);
+  void cleanupTaskNotifications();
 });
 </script>

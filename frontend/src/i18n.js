@@ -65,6 +65,11 @@ export const i18nData = {
     'status.completed': 'Completed',
     'status.failed': 'Failed',
     'status.canceled': 'Canceled',
+    'notify.title': 'Spark',
+    'notify.take.ready': '{shot} · {take} is ready to preview',
+    'notify.take.failed': '{shot} · {take} failed',
+    'notify.take.canceled': '{shot} · {take} was canceled',
+    'notify.take.download_failed': '{shot} · {take} finished, but asset download failed',
 
     'projects.title': 'Projects',
     'projects.subtitle': 'Manage your Seedance projects',
@@ -333,6 +338,11 @@ export const i18nData = {
     'status.completed': '完成',
     'status.failed': '失败',
     'status.canceled': '已取消',
+    'notify.title': 'Spark',
+    'notify.take.ready': '{shot} · {take} 已完成，可回到应用预览',
+    'notify.take.failed': '{shot} · {take} 生成失败',
+    'notify.take.canceled': '{shot} · {take} 已取消',
+    'notify.take.download_failed': '{shot} · {take} 已生成完成，但资源下载失败',
 
     'projects.title': '项目列表',
     'projects.subtitle': '管理你的 Seedance 项目',

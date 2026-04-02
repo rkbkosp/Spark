@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { t } from '@/i18n.js';
+import { maybeNotifyTakeStatusChange } from '@/taskNotifications.js';
 import { EventsOff, EventsOn } from '../../wailsjs/runtime/runtime.js';
 import { perfEnd, perfStart } from '@/perf.js';
 
@@ -121,10 +122,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       const targetTakeId = Number(takeId);
       if (!targetTakeId) return;
 
-      const existing = this.takeById[targetTakeId];
-      if (!existing) return;
+      const existingTake = this.takeById[targetTakeId];
+      if (!existingTake) return;
 
-      const shot = this.storyboardById[existing.storyboard_id];
+      const shot = this.storyboardById[existingTake.storyboard_id];
       if (!shot) return;
 
       const takes = shot.takes || [];
@@ -135,6 +136,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       shot.takes.splice(index, 1, updatedTake);
       shot.active_take = pickActiveTake(shot);
       this.rebuildIndexes();
+      void maybeNotifyTakeStatusChange(existingTake, updatedTake, {
+        projectName: this.project?.name || '',
+      });
     },
 
     applyTakeResponse(take) {
@@ -151,9 +155,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       const nextTake = { ...take };
       const existingIndex = shot.takes.findIndex((item) => Number(item.id) === Number(nextTake.id));
       if (existingIndex >= 0) {
-        shot.takes.splice(existingIndex, 1, {
-          ...shot.takes[existingIndex],
+        const previousTake = shot.takes[existingIndex];
+        const mergedTake = {
+          ...previousTake,
           ...nextTake,
+        };
+        shot.takes.splice(existingIndex, 1, mergedTake);
+        void maybeNotifyTakeStatusChange(previousTake, mergedTake, {
+          projectName: this.project?.name || '',
         });
       } else {
         shot.takes.push(nextTake);
