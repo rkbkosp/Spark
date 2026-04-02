@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime"
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
@@ -19,6 +20,7 @@ func NewArkClient(apiKey string) *arkruntime.Client {
 	return arkruntime.NewClientWithApiKey(
 		apiKey,
 		arkruntime.WithBaseUrl(DefaultArkBaseURL),
+		arkruntime.WithHTTPClient(NewSharedHTTPClient(2*time.Minute)),
 	)
 }
 

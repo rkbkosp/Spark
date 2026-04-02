@@ -2,12 +2,12 @@ package services
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -385,9 +385,8 @@ func CreateExportZIP(w io.Writer, projectName string, exports []ExportData) erro
 	}
 
 	// Add each video (remote download or local file copy)
-	client := &http.Client{}
 	for _, exp := range exports {
-		if err := addVideoToZip(zipWriter, client, exp.Filename, exp.VideoURL); err != nil {
+		if err := addVideoToZip(zipWriter, exp.Filename, exp.VideoURL); err != nil {
 			return fmt.Errorf("failed to add video %s: %w", exp.Filename, err)
 		}
 	}
@@ -604,7 +603,7 @@ func GetVideoProperties(r io.ReadSeeker) (int, int, string, error) {
 }
 
 // addVideoToZip downloads a video and adds it to the ZIP
-func addVideoToZip(zw *zip.Writer, client *http.Client, filename, url string) error {
+func addVideoToZip(zw *zip.Writer, filename, url string) error {
 	src := strings.TrimSpace(url)
 	videoFile, err := zw.Create(filename)
 	if err != nil {
@@ -612,17 +611,7 @@ func addVideoToZip(zw *zip.Writer, client *http.Client, filename, url string) er
 	}
 
 	if isHTTPURL(src) {
-		resp, err := client.Get(src)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("failed to download video: status %d", resp.StatusCode)
-		}
-		_, err = io.Copy(videoFile, resp.Body)
-		return err
+		return downloadURLToWriter(context.Background(), src, videoFile)
 	}
 
 	abs := resolveLocalPath(src)
@@ -696,24 +685,7 @@ func GetTempDir() (string, error) {
 
 // DownloadVideo downloads a video to a local file
 func DownloadVideo(url, destPath string) error {
-	resp, err := http.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download: status %d", resp.StatusCode)
-	}
-
-	file, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	_, err = io.Copy(file, resp.Body)
-	return err
+	return DownloadURLToFile(url, destPath)
 }
 
 // CopyFileToZip copies a local file into a zip archive

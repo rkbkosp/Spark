@@ -2,9 +2,7 @@ package services
 
 import (
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"seedance-client/config"
@@ -41,26 +39,8 @@ func DownloadAsset(url string, ext string) (string, error) {
 	filename := uuid.New().String() + ext
 	localPath := filepath.Join(config.DownloadsDir(), filename)
 
-	resp, err := http.Get(url)
-	if err != nil {
+	if err := DownloadURLToFile(url, localPath); err != nil {
 		return "", fmt.Errorf("failed to download: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download failed with status: %d", resp.StatusCode)
-	}
-
-	file, err := os.Create(localPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to create file: %w", err)
-	}
-	defer file.Close()
-
-	_, err = io.Copy(file, resp.Body)
-	if err != nil {
-		os.Remove(localPath)
-		return "", fmt.Errorf("failed to write file: %w", err)
 	}
 
 	// Return relative path for DB storage
