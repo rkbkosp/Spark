@@ -28,6 +28,8 @@ export function GenerateShotFrame(arg1:main.GenerateShotFrameParams):Promise<mai
 
 export function GenerateTakeVideo(arg1:number):Promise<Record<string, any>>;
 
+export function GetAppSettings():Promise<main.AppSettings>;
+
 export function GetModelVersions():Promise<Array<Record<string, string>>>;
 
 export function GetProject(arg1:number):Promise<main.ProjectDetailData>;
@@ -43,6 +45,14 @@ export function GetTakeStatus(arg1:number):Promise<main.TakeStatusResult>;
 export function GetV1Workspace(arg1:number):Promise<main.V1WorkspaceData>;
 
 export function HasAPIKey():Promise<boolean>;
+
+export function ImportAssetImageFromPath(arg1:main.ImportAssetImageParams):Promise<main.AssetVersionResponse>;
+
+export function ImportShotFrameFromPath(arg1:main.ImportShotFrameParams):Promise<main.ShotFrameVersionResponse>;
+
+export function ListAssetVersions(arg1:number):Promise<Array<main.AssetVersionResponse>>;
+
+export function ListShotFrames(arg1:number,arg2:string):Promise<Array<main.ShotFrameVersionResponse>>;
 
 export function ListTakes(arg1:number):Promise<Array<main.TakeResponse>>;
 
@@ -61,6 +71,8 @@ export function ToggleGoodTake(arg1:number):Promise<boolean>;
 export function ToggleShotFrameGood(arg1:number):Promise<boolean>;
 
 export function UpdateAPIKey(arg1:string):Promise<void>;
+
+export function UpdateAppSettings(arg1:main.AppSettings):Promise<void>;
 
 export function UpdateAssetCatalog(arg1:main.UpdateAssetCatalogParams):Promise<void>;
 

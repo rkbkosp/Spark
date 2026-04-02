@@ -54,6 +54,10 @@ export function GenerateTakeVideo(arg1) {
   return window['go']['main']['App']['GenerateTakeVideo'](arg1);
 }
 
+export function GetAppSettings() {
+  return window['go']['main']['App']['GetAppSettings']();
+}
+
 export function GetModelVersions() {
   return window['go']['main']['App']['GetModelVersions']();
 }
@@ -84,6 +88,22 @@ export function GetV1Workspace(arg1) {
 
 export function HasAPIKey() {
   return window['go']['main']['App']['HasAPIKey']();
+}
+
+export function ImportAssetImageFromPath(arg1) {
+  return window['go']['main']['App']['ImportAssetImageFromPath'](arg1);
+}
+
+export function ImportShotFrameFromPath(arg1) {
+  return window['go']['main']['App']['ImportShotFrameFromPath'](arg1);
+}
+
+export function ListAssetVersions(arg1) {
+  return window['go']['main']['App']['ListAssetVersions'](arg1);
+}
+
+export function ListShotFrames(arg1, arg2) {
+  return window['go']['main']['App']['ListShotFrames'](arg1, arg2);
 }
 
 export function ListTakes(arg1) {
@@ -120,6 +140,10 @@ export function ToggleShotFrameGood(arg1) {
 
 export function UpdateAPIKey(arg1) {
   return window['go']['main']['App']['UpdateAPIKey'](arg1);
+}
+
+export function UpdateAppSettings(arg1) {
+  return window['go']['main']['App']['UpdateAppSettings'](arg1);
 }
 
 export function UpdateAssetCatalog(arg1) {

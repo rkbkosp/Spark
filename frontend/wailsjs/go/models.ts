@@ -63,11 +63,82 @@ export namespace config {
 
 export namespace main {
 	
+	export class ProviderAPISettings {
+	    api_key: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProviderAPISettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.api_key = source["api_key"];
+	    }
+	}
+	export class TextAPISettings {
+	    mode: string;
+	    model: string;
+	    volc_key_source: string;
+	    volc_api_key: string;
+	    custom_interface: string;
+	    custom_base_url: string;
+	    custom_api_key: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TextAPISettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.model = source["model"];
+	        this.volc_key_source = source["volc_key_source"];
+	        this.volc_api_key = source["volc_api_key"];
+	        this.custom_interface = source["custom_interface"];
+	        this.custom_base_url = source["custom_base_url"];
+	        this.custom_api_key = source["custom_api_key"];
+	    }
+	}
+	export class AppSettings {
+	    text: TextAPISettings;
+	    image: ProviderAPISettings;
+	    video: ProviderAPISettings;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = this.convertValues(source["text"], TextAPISettings);
+	        this.image = this.convertValues(source["image"], ProviderAPISettings);
+	        this.video = this.convertValues(source["video"], ProviderAPISettings);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class AssetVersionResponse {
 	    id: number;
 	    catalog_id: number;
 	    version_no: number;
 	    image_path: string;
+	    absolute_path: string;
 	    source_type: string;
 	    model_id: string;
 	    prompt: string;
@@ -86,6 +157,7 @@ export namespace main {
 	        this.catalog_id = source["catalog_id"];
 	        this.version_no = source["version_no"];
 	        this.image_path = source["image_path"];
+	        this.absolute_path = source["absolute_path"];
 	        this.source_type = source["source_type"];
 	        this.model_id = source["model_id"];
 	        this.prompt = source["prompt"];
@@ -120,6 +192,7 @@ export namespace main {
 	    name: string;
 	    prompt: string;
 	    storyboard_id?: number;
+	    version_count: number;
 	    versions: AssetVersionResponse[];
 	    active?: AssetVersionResponse;
 	    // Go type: time
@@ -138,6 +211,7 @@ export namespace main {
 	        this.name = source["name"];
 	        this.prompt = source["prompt"];
 	        this.storyboard_id = source["storyboard_id"];
+	        this.version_count = source["version_count"];
 	        this.versions = this.convertValues(source["versions"], AssetVersionResponse);
 	        this.active = this.convertValues(source["active"], AssetVersionResponse);
 	        this.updated_at = this.convertValues(source["updated_at"], null);
@@ -318,6 +392,40 @@ export namespace main {
 	        this.model_id = source["model_id"];
 	        this.prompt = source["prompt"];
 	        this.input_images = source["input_images"];
+	    }
+	}
+	export class ImportAssetImageParams {
+	    catalog_id: number;
+	    source_path: string;
+	    make_active: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportAssetImageParams(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.catalog_id = source["catalog_id"];
+	        this.source_path = source["source_path"];
+	        this.make_active = source["make_active"];
+	    }
+	}
+	export class ImportShotFrameParams {
+	    storyboard_id: number;
+	    frame_type: string;
+	    source_path: string;
+	    make_active: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportShotFrameParams(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.storyboard_id = source["storyboard_id"];
+	        this.frame_type = source["frame_type"];
+	        this.source_path = source["source_path"];
+	        this.make_active = source["make_active"];
 	    }
 	}
 	export class TakeResponse {
@@ -561,12 +669,14 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class ShotFrameVersionResponse {
 	    id: number;
 	    storyboard_id: number;
 	    frame_type: string;
 	    version_no: number;
 	    image_path: string;
+	    absolute_path: string;
 	    source_type: string;
 	    model_id: string;
 	    prompt: string;
@@ -586,6 +696,7 @@ export namespace main {
 	        this.frame_type = source["frame_type"];
 	        this.version_no = source["version_no"];
 	        this.image_path = source["image_path"];
+	        this.absolute_path = source["absolute_path"];
 	        this.source_type = source["source_type"];
 	        this.model_id = source["model_id"];
 	        this.prompt = source["prompt"];
@@ -664,6 +775,7 @@ export namespace main {
 	        this.download_status = source["download_status"];
 	    }
 	}
+	
 	export class UpdateAssetCatalogParams {
 	    catalog_id: number;
 	    name: string;
@@ -686,6 +798,11 @@ export namespace main {
 	    shot_size: string;
 	    camera_movement: string;
 	    frame_content: string;
+	    start_frame_prompt: string;
+	    end_frame_prompt: string;
+	    video_prompt: string;
+	    needs_end_frame: boolean;
+	    needs_tail_chain: boolean;
 	    characters: EntityRef[];
 	    scenes: EntityRef[];
 	    elements: EntityRef[];
@@ -705,6 +822,11 @@ export namespace main {
 	        this.shot_size = source["shot_size"];
 	        this.camera_movement = source["camera_movement"];
 	        this.frame_content = source["frame_content"];
+	        this.start_frame_prompt = source["start_frame_prompt"];
+	        this.end_frame_prompt = source["end_frame_prompt"];
+	        this.video_prompt = source["video_prompt"];
+	        this.needs_end_frame = source["needs_end_frame"];
+	        this.needs_tail_chain = source["needs_tail_chain"];
 	        this.characters = this.convertValues(source["characters"], EntityRef);
 	        this.scenes = this.convertValues(source["scenes"], EntityRef);
 	        this.elements = this.convertValues(source["elements"], EntityRef);
@@ -835,6 +957,11 @@ export namespace main {
 	    shot_size: string;
 	    camera_movement: string;
 	    frame_content: string;
+	    start_frame_prompt: string;
+	    end_frame_prompt: string;
+	    video_prompt: string;
+	    needs_end_frame: boolean;
+	    needs_tail_chain: boolean;
 	    characters: EntityRef[];
 	    scenes: EntityRef[];
 	    elements: EntityRef[];
@@ -842,9 +969,12 @@ export namespace main {
 	    sound_design: string;
 	    estimated_duration: number;
 	    duration_fine: number;
+	    take_count: number;
 	    takes: TakeResponse[];
 	    active_take?: TakeResponse;
+	    start_frame_count: number;
 	    start_frames: ShotFrameVersionResponse[];
+	    end_frame_count: number;
 	    end_frames: ShotFrameVersionResponse[];
 	    active_start_frame?: ShotFrameVersionResponse;
 	    active_end_frame?: ShotFrameVersionResponse;
@@ -864,6 +994,11 @@ export namespace main {
 	        this.shot_size = source["shot_size"];
 	        this.camera_movement = source["camera_movement"];
 	        this.frame_content = source["frame_content"];
+	        this.start_frame_prompt = source["start_frame_prompt"];
+	        this.end_frame_prompt = source["end_frame_prompt"];
+	        this.video_prompt = source["video_prompt"];
+	        this.needs_end_frame = source["needs_end_frame"];
+	        this.needs_tail_chain = source["needs_tail_chain"];
 	        this.characters = this.convertValues(source["characters"], EntityRef);
 	        this.scenes = this.convertValues(source["scenes"], EntityRef);
 	        this.elements = this.convertValues(source["elements"], EntityRef);
@@ -871,9 +1006,12 @@ export namespace main {
 	        this.sound_design = source["sound_design"];
 	        this.estimated_duration = source["estimated_duration"];
 	        this.duration_fine = source["duration_fine"];
+	        this.take_count = source["take_count"];
 	        this.takes = this.convertValues(source["takes"], TakeResponse);
 	        this.active_take = this.convertValues(source["active_take"], TakeResponse);
+	        this.start_frame_count = source["start_frame_count"];
 	        this.start_frames = this.convertValues(source["start_frames"], ShotFrameVersionResponse);
+	        this.end_frame_count = source["end_frame_count"];
 	        this.end_frames = this.convertValues(source["end_frames"], ShotFrameVersionResponse);
 	        this.active_start_frame = this.convertValues(source["active_start_frame"], ShotFrameVersionResponse);
 	        this.active_end_frame = this.convertValues(source["active_end_frame"], ShotFrameVersionResponse);
@@ -1036,6 +1174,11 @@ export namespace models {
 	    scenes_json: string;
 	    elements_json: string;
 	    styles_json: string;
+	    start_frame_prompt: string;
+	    end_frame_prompt: string;
+	    video_prompt: string;
+	    needs_end_frame: boolean;
+	    needs_tail_chain: boolean;
 	    sound_design: string;
 	    estimated_duration: number;
 	    duration_fine: number;
@@ -1061,6 +1204,11 @@ export namespace models {
 	        this.scenes_json = source["scenes_json"];
 	        this.elements_json = source["elements_json"];
 	        this.styles_json = source["styles_json"];
+	        this.start_frame_prompt = source["start_frame_prompt"];
+	        this.end_frame_prompt = source["end_frame_prompt"];
+	        this.video_prompt = source["video_prompt"];
+	        this.needs_end_frame = source["needs_end_frame"];
+	        this.needs_tail_chain = source["needs_tail_chain"];
 	        this.sound_design = source["sound_design"];
 	        this.estimated_duration = source["estimated_duration"];
 	        this.duration_fine = source["duration_fine"];

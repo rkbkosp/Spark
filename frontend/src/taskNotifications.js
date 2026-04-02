@@ -1,11 +1,3 @@
-import {
-  CheckNotificationAuthorization,
-  CleanupNotifications,
-  InitializeNotifications,
-  IsNotificationAvailable,
-  RequestNotificationAuthorization,
-  SendNotification,
-} from '../wailsjs/runtime/runtime.js';
 import { t } from '@/i18n.js';
 
 let listenersBound = false;
@@ -17,6 +9,18 @@ const handledTerminalStates = new Map();
 
 function normalize(value) {
   return String(value || '').trim().toLowerCase();
+}
+
+function getRuntimeNotificationMethod(name) {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const candidate = window.runtime?.[name];
+  return typeof candidate === 'function' ? candidate.bind(window.runtime) : null;
+}
+
+function canUseBrowserNotifications() {
+  return typeof Notification !== 'undefined';
 }
 
 function refreshFocusState() {
@@ -105,7 +109,17 @@ function buildNotificationBody(take) {
 
 async function notificationsAvailable() {
   if (!notificationsAvailablePromise) {
-    notificationsAvailablePromise = IsNotificationAvailable().catch(() => false);
+    notificationsAvailablePromise = (async () => {
+      const runtimeIsAvailable = getRuntimeNotificationMethod('IsNotificationAvailable');
+      if (runtimeIsAvailable) {
+        try {
+          return !!(await runtimeIsAvailable());
+        } catch {
+          return false;
+        }
+      }
+      return canUseBrowserNotifications();
+    })();
   }
   return notificationsAvailablePromise;
 }
@@ -122,8 +136,13 @@ async function ensureNotificationsReady() {
       return false;
     }
 
+    const initializeNotifications = getRuntimeNotificationMethod('InitializeNotifications');
+    if (!initializeNotifications) {
+      return true;
+    }
+
     try {
-      await InitializeNotifications();
+      await initializeNotifications();
       return true;
     } catch (err) {
       console.warn('[notify] initialize failed', err);
@@ -140,15 +159,32 @@ async function ensureNotificationPermission() {
     return false;
   }
 
+  const checkNotificationAuthorization = getRuntimeNotificationMethod('CheckNotificationAuthorization');
+  const requestNotificationAuthorization = getRuntimeNotificationMethod('RequestNotificationAuthorization');
+
   try {
-    const authorized = await CheckNotificationAuthorization();
-    if (authorized) {
-      return true;
+    if (checkNotificationAuthorization) {
+      const authorized = await checkNotificationAuthorization();
+      if (authorized) {
+        return true;
+      }
+      if (requestNotificationAuthorization) {
+        return !!(await requestNotificationAuthorization());
+      }
+    } else if (canUseBrowserNotifications()) {
+      if (Notification.permission === 'granted') {
+        return true;
+      }
+      if (Notification.permission === 'denied') {
+        return false;
+      }
+      return (await Notification.requestPermission()) === 'granted';
     }
-    return await RequestNotificationAuthorization();
   } catch {
-    return true;
+    return false;
   }
+
+  return true;
 }
 
 export function setupTaskNotifications() {
@@ -172,14 +208,29 @@ async function sendBackgroundNotification(options = {}) {
     return false;
   }
 
+  const sendNotification = getRuntimeNotificationMethod('SendNotification');
+
   try {
-    await SendNotification({
-      id: options.id || `spark-notify-${Date.now()}`,
-      title: options.title || t('notify.title'),
-      subtitle: options.subtitle || undefined,
-      body,
-      data: options.data || {},
-    });
+    if (sendNotification) {
+      await sendNotification({
+        id: options.id || `spark-notify-${Date.now()}`,
+        title: options.title || t('notify.title'),
+        subtitle: options.subtitle || undefined,
+        body,
+        data: options.data || {},
+      });
+    } else if (canUseBrowserNotifications()) {
+      const title = options.subtitle
+        ? `${options.title || t('notify.title')} · ${options.subtitle}`
+        : (options.title || t('notify.title'));
+      new Notification(title, {
+        body,
+        tag: options.id || `spark-notify-${Date.now()}`,
+        data: options.data || {},
+      });
+    } else {
+      return false;
+    }
     return true;
   } catch (err) {
     console.warn('[notify] send failed', err);
@@ -199,8 +250,11 @@ export async function cleanupTaskNotifications() {
   refreshFocusState();
 
   if (notificationsReadyPromise) {
+    const cleanupNotifications = getRuntimeNotificationMethod('CleanupNotifications');
     try {
-      await CleanupNotifications();
+      if (cleanupNotifications) {
+        await cleanupNotifications();
+      }
     } catch (err) {
       console.warn('[notify] cleanup failed', err);
     }
