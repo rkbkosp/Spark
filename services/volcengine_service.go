@@ -13,23 +13,33 @@ type VolcEngineService struct {
 	Client *arkruntime.Client
 }
 
+const DefaultArkBaseURL = "https://ark.cn-beijing.volces.com/api/v3"
+
+func NewArkClient(apiKey string) *arkruntime.Client {
+	return arkruntime.NewClientWithApiKey(
+		apiKey,
+		arkruntime.WithBaseUrl(DefaultArkBaseURL),
+	)
+}
+
 func NewVolcEngineService() *VolcEngineService {
 	apiKey := os.Getenv("ARK_API_KEY")
-	client := arkruntime.NewClientWithApiKey(
-		apiKey,
-		arkruntime.WithBaseUrl("https://ark.cn-beijing.volces.com/api/v3"),
-	)
+	client := NewArkClient(apiKey)
 	return &VolcEngineService{Client: client}
 }
 
 func (s *VolcEngineService) SetAPIKey(apiKey string) {
-	s.Client = arkruntime.NewClientWithApiKey(
-		apiKey,
-		arkruntime.WithBaseUrl("https://ark.cn-beijing.volces.com/api/v3"),
-	)
+	s.Client = NewArkClient(apiKey)
 }
 
-func (s *VolcEngineService) CreateVideoTask(modelID string, prompt string, firstFrameURL string, lastFrameURL string, ratio string, duration int, generateAudio bool, serviceTier string, expiresAfter int64) (string, error) {
+func (s *VolcEngineService) BuildClient(apiKey string) *arkruntime.Client {
+	return NewArkClient(apiKey)
+}
+
+func (s *VolcEngineService) CreateVideoTaskWithClient(client *arkruntime.Client, modelID string, prompt string, firstFrameURL string, lastFrameURL string, ratio string, duration int, generateAudio bool, serviceTier string, expiresAfter int64) (string, error) {
+	if client == nil {
+		return "", os.ErrInvalid
+	}
 	ctx := context.Background()
 
 	contentItems := []*model.CreateContentGenerationContentItem{
@@ -97,7 +107,7 @@ func (s *VolcEngineService) CreateVideoTask(modelID string, prompt string, first
 	// Documentation says 'Seedance 1.5 pro' supports GenerateAudio.
 	// Let's assume default behavior for now or add it if requested.
 
-	resp, err := s.Client.CreateContentGenerationTask(ctx, req)
+	resp, err := client.CreateContentGenerationTask(ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -105,7 +115,14 @@ func (s *VolcEngineService) CreateVideoTask(modelID string, prompt string, first
 	return resp.ID, nil
 }
 
-func (s *VolcEngineService) GetTaskStatus(taskID string) (*model.GetContentGenerationTaskResponse, error) {
+func (s *VolcEngineService) CreateVideoTask(modelID string, prompt string, firstFrameURL string, lastFrameURL string, ratio string, duration int, generateAudio bool, serviceTier string, expiresAfter int64) (string, error) {
+	return s.CreateVideoTaskWithClient(s.Client, modelID, prompt, firstFrameURL, lastFrameURL, ratio, duration, generateAudio, serviceTier, expiresAfter)
+}
+
+func (s *VolcEngineService) GetTaskStatusWithClient(client *arkruntime.Client, taskID string) (*model.GetContentGenerationTaskResponse, error) {
+	if client == nil {
+		return nil, os.ErrInvalid
+	}
 	ctx := context.Background()
 	req := model.GetContentGenerationTaskRequest{
 		ID: taskID,
@@ -113,9 +130,13 @@ func (s *VolcEngineService) GetTaskStatus(taskID string) (*model.GetContentGener
 	// Note: The SDK might have a different method signature or return type,
 	// but based on typical usage it should be GetContentGenerationTask.
 	// If SDK is very new, it might match the Create one.
-	resp, err := s.Client.GetContentGenerationTask(ctx, req)
+	resp, err := client.GetContentGenerationTask(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	return &resp, nil
+}
+
+func (s *VolcEngineService) GetTaskStatus(taskID string) (*model.GetContentGenerationTaskResponse, error) {
+	return s.GetTaskStatusWithClient(s.Client, taskID)
 }

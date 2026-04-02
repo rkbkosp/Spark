@@ -77,11 +77,17 @@
         <section class="panel-surface p-3 overflow-auto">
           <h3 class="panel-title mb-2">{{ t('workbench.source_import') }}</h3>
           <div class="space-y-2">
-            <n-select v-model:value="workspace.apiConfig.provider" :options="providerOptions" />
-            <n-input v-model:value="workspace.apiConfig.llmModel" :placeholder="t('workbench.field.llm_model')" />
-            <n-input v-model:value="workspace.apiConfig.baseUrl" :placeholder="t('workbench.field.base_url')" :disabled="workspace.apiConfig.provider === 'ark_default'" />
-            <n-input v-model:value="workspace.apiConfig.apiKey" type="password" :placeholder="t('workbench.field.separate_api_key')" :disabled="workspace.apiConfig.provider === 'ark_default'" />
-            <n-checkbox v-model:checked="workspace.apiConfig.replaceExisting">{{ t('workbench.field.replace_existing') }}</n-checkbox>
+            <div class="rounded border border-zinc-800 bg-zinc-950/50 p-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="text-xs uppercase tracking-[0.18em] text-zinc-500">{{ t('workbench.binding.text.title') }}</div>
+                  <div class="text-sm text-zinc-100">{{ textBindingTitle }}</div>
+                  <div class="text-xs text-zinc-400">{{ textBindingDetail }}</div>
+                </div>
+                <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
+              </div>
+            </div>
+            <n-checkbox v-model:checked="workspace.replaceExistingOnDecompose">{{ t('workbench.field.replace_existing') }}</n-checkbox>
             <n-input
               v-model:value="workspace.decomposeText"
               type="textarea"
@@ -108,6 +114,10 @@
         </section>
 
         <section class="panel-surface p-3 overflow-auto">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="text-xs text-zinc-500">{{ imageBindingDetail }}</div>
+            <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
+          </div>
           <template v-if="assetTab !== 'frames'">
             <div v-if="filteredCatalogs.length === 0" class="text-xs text-zinc-500">{{ t('workbench.asset.empty') }}</div>
             <div v-else class="space-y-3">
@@ -194,6 +204,10 @@
       <div class="h-full min-h-0 flex flex-col gap-3 overflow-auto">
         <section class="panel-surface p-3 space-y-2">
           <h2 class="panel-title">{{ t('workbench.take_inspector') }}</h2>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs text-zinc-500">{{ videoBindingDetail }}</div>
+            <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
+          </div>
           <div v-if="!selectedShot || !workspace.selectedTake" class="text-xs text-zinc-500">{{ t('workbench.no_selected_shot_take') }}</div>
           <template v-else>
             <n-input v-model:value="takeDraft.prompt" type="textarea" :autosize="{ minRows: 5, maxRows: 10 }" :placeholder="t('workbench.field.video_prompt')" />
@@ -262,10 +276,12 @@ import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
 import LegacyStoryboardV2Bridge from '@/components/LegacyStoryboardV2Bridge.vue';
 import { confirmAction } from '@/confirm.js';
+import { useAppSettingsStore } from '@/stores/appSettings';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { t, translateStatus } from '@/i18n.js';
 
 const route = useRoute();
+const appSettings = useAppSettingsStore();
 const workspace = useWorkspaceStore();
 const dialog = useDialog();
 const message = useMessage();
@@ -297,12 +313,6 @@ const takeDraft = reactive({
   generateAudio: false,
 });
 
-const providerOptions = [
-  { label: t('workbench.provider.ark_default'), value: 'ark_default' },
-  { label: t('workbench.provider.ark_custom'), value: 'ark_custom' },
-  { label: t('workbench.provider.openai_compatible'), value: 'openai_compatible' },
-];
-
 const durationOptions = [
   { label: '5s', value: 5 },
   { label: '10s', value: 10 },
@@ -333,6 +343,38 @@ const projectTitle = computed(() => {
 
 const filteredCatalogs = computed(() => (workspace.assetCatalogs || []).filter((item) => item.asset_type === assetTab.value));
 const modelOptions = computed(() => (workspace.models || []).map((m) => ({ label: m.name, value: m.id })));
+const textBindingTitle = computed(() => {
+  const textSettings = appSettings.settings.text;
+  if (textSettings.mode === 'custom') {
+    return textSettings.custom_interface === 'claude'
+      ? t('workbench.binding.text.custom_claude')
+      : t('workbench.binding.text.custom_openai');
+  }
+  return t('workbench.binding.text.volcengine');
+});
+const textBindingDetail = computed(() => {
+  const textSettings = appSettings.settings.text;
+  const model = textSettings.model || t('workbench.binding.model_default');
+  if (textSettings.mode === 'custom') {
+    const baseURL = textSettings.custom_base_url || t('workbench.binding.base_url_missing');
+    return t('workbench.binding.text.detail_custom', { model, base_url: baseURL });
+  }
+
+  let keySource = t('workbench.binding.key_source.image');
+  if (textSettings.volc_key_source === 'video') keySource = t('workbench.binding.key_source.video');
+  if (textSettings.volc_key_source === 'manual') keySource = t('workbench.binding.key_source.manual');
+  return t('workbench.binding.text.detail_volc', { model, key_source: keySource });
+});
+const imageBindingDetail = computed(() => (
+  appSettings.settings.image.api_key
+    ? t('workbench.binding.image.configured')
+    : t('workbench.binding.image.missing')
+));
+const videoBindingDetail = computed(() => (
+  appSettings.settings.video.api_key
+    ? t('workbench.binding.video.configured')
+    : t('workbench.binding.video.missing')
+));
 
 function getRefLabel(key) {
   return t(`ref.${key}`);
@@ -628,6 +670,10 @@ async function handleExport() {
   }
 }
 
+function openSettings() {
+  window.dispatchEvent(new CustomEvent('spark:open-settings'));
+}
+
 watch(selectedShot, (shot) => {
   if (!shot) return;
   initShotDraft(shot);
@@ -672,6 +718,9 @@ watch(
 );
 
 onMounted(() => {
+  appSettings.loadSettings().catch((err) => {
+    console.error('[settings] load failed', err);
+  });
   if (!isV2.value) workspace.startPolling();
 });
 

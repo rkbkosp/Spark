@@ -207,6 +207,13 @@ type llmDecomposeResponse struct {
 	Shots []llmDecomposeShot `json:"shots"`
 }
 
+type resolvedLLMConfig struct {
+	Provider string
+	APIKey   string
+	BaseURL  string
+	ModelID  string
+}
+
 // ============================================================
 // Workspace Query
 // ============================================================
@@ -415,12 +422,6 @@ func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1W
 	if strings.TrimSpace(params.SourceText) == "" {
 		return nil, fmt.Errorf("source_text is required")
 	}
-	if params.LLMModelID == "" {
-		params.LLMModelID = getDefaultLLMModel()
-	}
-	if params.Provider == "" {
-		params.Provider = "ark_default"
-	}
 
 	var project models.Project
 	if err := models.DB.First(&project, params.ProjectID).Error; err != nil {
@@ -430,7 +431,12 @@ func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1W
 		project.AspectRatio = "16:9"
 	}
 
-	decoded, err := a.callStoryboardDecomposeLLM(params.Provider, params.APIKey, params.BaseURL, params.LLMModelID, params.SourceText)
+	llmConfig, err := a.resolveStoryboardDecomposeConfig(params)
+	if err != nil {
+		return nil, err
+	}
+
+	decoded, err := a.callStoryboardDecomposeLLM(llmConfig.Provider, llmConfig.APIKey, llmConfig.BaseURL, llmConfig.ModelID, params.SourceText)
 	if err != nil {
 		return nil, err
 	}
@@ -1568,8 +1574,8 @@ func nextShotFrameVersionNo(storyboardID uint, frameType string) int {
 }
 
 func (a *App) generateImageToLocal(modelID string, prompt string, inputImages []string) (string, error) {
-	if !a.HasAPIKey() {
-		return "", fmt.Errorf("[E_APIKEY_MISSING] 未配置 API Key：请点击右上角【设置】填写 API Key 后再重试")
+	if err := a.requireImageAPIKey(); err != nil {
+		return "", err
 	}
 
 	var imageField interface{}
@@ -1595,7 +1601,8 @@ func (a *App) generateImageToLocal(modelID string, prompt string, inputImages []
 		Watermark:      volcengine.Bool(false),
 	}
 
-	resp, err := a.volcService.Client.GenerateImages(context.Background(), req)
+	imageClient := a.volcService.BuildClient(a.getImageAPIKey())
+	resp, err := imageClient.GenerateImages(context.Background(), req)
 	if err != nil {
 		return "", fmt.Errorf("图片生成失败：%v（请检查 API Key/网络/模型是否可用）", err)
 	}
@@ -1671,6 +1678,82 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 	return &decoded, nil
 }
 
+func (a *App) resolveStoryboardDecomposeConfig(params DecomposeStoryboardParams) (*resolvedLLMConfig, error) {
+	provider := strings.TrimSpace(params.Provider)
+	apiKey := strings.TrimSpace(params.APIKey)
+	baseURL := strings.TrimSpace(params.BaseURL)
+	modelID := strings.TrimSpace(params.LLMModelID)
+
+	if provider != "" || apiKey != "" || baseURL != "" {
+		if provider == "" {
+			provider = "ark_default"
+		}
+		if modelID == "" {
+			modelID = getDefaultLLMModel()
+		}
+		return &resolvedLLMConfig{
+			Provider: provider,
+			APIKey:   apiKey,
+			BaseURL:  baseURL,
+			ModelID:  modelID,
+		}, nil
+	}
+
+	settings := a.getAppSettingsData()
+	if modelID == "" {
+		modelID = strings.TrimSpace(settings.Text.Model)
+	}
+	if modelID == "" {
+		modelID = getDefaultLLMModel()
+	}
+
+	if normalizeTextMode(settings.Text.Mode) == textModeCustom {
+		customInterface := normalizeTextCustomInterface(settings.Text.CustomInterface)
+		customAPIKey := strings.TrimSpace(settings.Text.CustomAPIKey)
+		customBaseURL := strings.TrimSpace(settings.Text.CustomBaseURL)
+		if customAPIKey == "" {
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 未配置文本处理自定义 API Key：请先在【设置】的“文本”分组中填写")
+		}
+		if customBaseURL == "" {
+			return nil, fmt.Errorf("[E_BASEURL_EMPTY] 未配置文本处理 Base URL：请先在【设置】的“文本”分组中填写")
+		}
+		return &resolvedLLMConfig{
+			Provider: customInterface,
+			APIKey:   customAPIKey,
+			BaseURL:  customBaseURL,
+			ModelID:  modelID,
+		}, nil
+	}
+
+	keySource := normalizeTextVolcKeySource(settings.Text.VolcKeySource)
+	resolvedAPIKey := ""
+	switch keySource {
+	case textVolcKeySourceVideo:
+		resolvedAPIKey = strings.TrimSpace(settings.Video.APIKey)
+	case textVolcKeySourceManual:
+		resolvedAPIKey = strings.TrimSpace(settings.Text.VolcAPIKey)
+	default:
+		resolvedAPIKey = strings.TrimSpace(settings.Image.APIKey)
+	}
+	if resolvedAPIKey == "" {
+		switch keySource {
+		case textVolcKeySourceVideo:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“复用出视频 API Key”，但视频 API Key 尚未填写：请先在【设置】中补全")
+		case textVolcKeySourceManual:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“手动输入火山引擎 API Key”，但该 Key 尚未填写：请先在【设置】中补全")
+		default:
+			return nil, fmt.Errorf("[E_APIKEY_MISSING] 文本处理当前设置为“复用出图 API Key”，但出图 API Key 尚未填写：请先在【设置】中补全")
+		}
+	}
+
+	return &resolvedLLMConfig{
+		Provider: "ark_custom",
+		APIKey:   resolvedAPIKey,
+		BaseURL:  services.DefaultArkBaseURL,
+		ModelID:  modelID,
+	}, nil
+}
+
 func entityRefSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "array",
@@ -1704,7 +1787,7 @@ func (a *App) requestDecomposeLLM(provider string, apiKey string, baseURL string
 		if !a.HasAPIKey() {
 			return "", fmt.Errorf("[E_APIKEY_MISSING] 未配置 API Key：当前选择了“全局 Ark（使用设置里的 API Key）”，请先在右上角【设置】填写 API Key")
 		}
-		return requestWithArkClient(a.volcService.Client, modelID, systemPrompt, userPrompt, schema)
+		return requestWithArkClient(a.volcService.BuildClient(a.GetSavedAPIKey()), modelID, systemPrompt, userPrompt, schema)
 	case "ark_custom":
 		key := strings.TrimSpace(apiKey)
 		if key == "" {
@@ -1712,7 +1795,7 @@ func (a *App) requestDecomposeLLM(provider string, apiKey string, baseURL string
 		}
 		url := strings.TrimSpace(baseURL)
 		if url == "" {
-			url = "https://ark.cn-beijing.volces.com/api/v3"
+			url = services.DefaultArkBaseURL
 		}
 		client := arkruntime.NewClientWithApiKey(
 			key,
@@ -1729,6 +1812,16 @@ func (a *App) requestDecomposeLLM(provider string, apiKey string, baseURL string
 			return "", fmt.Errorf("[E_BASEURL_EMPTY] OpenAI Compatible 模式需要填写 Base URL")
 		}
 		return requestWithOpenAICompatible(key, url, modelID, systemPrompt, userPrompt, schema)
+	case "claude":
+		key := strings.TrimSpace(apiKey)
+		url := strings.TrimSpace(baseURL)
+		if key == "" {
+			return "", fmt.Errorf("[E_APIKEY_EMPTY] Claude 模式需要填写 API Key")
+		}
+		if url == "" {
+			return "", fmt.Errorf("[E_BASEURL_EMPTY] Claude 模式需要填写 Base URL")
+		}
+		return requestWithClaudeCompatible(key, url, modelID, systemPrompt, userPrompt, schema)
 	default:
 		return "", fmt.Errorf("unsupported provider: %s", provider)
 	}
@@ -1887,6 +1980,97 @@ func requestWithOpenAICompatible(apiKey string, baseURL string, modelID string, 
 	}
 
 	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
+}
+
+func requestWithClaudeCompatible(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string, schema map[string]interface{}) (string, error) {
+	payload := map[string]interface{}{
+		"model":       modelID,
+		"max_tokens":  4096,
+		"temperature": 0.2,
+		"system":      systemPrompt + "\n必须调用 storyboard_decompose 工具返回结构化 JSON。",
+		"messages": []map[string]interface{}{
+			{
+				"role":    "user",
+				"content": userPrompt,
+			},
+		},
+		"tools": []map[string]interface{}{
+			{
+				"name":         "storyboard_decompose",
+				"description":  "Return storyboard decomposition JSON",
+				"input_schema": schema,
+			},
+		},
+		"tool_choice": map[string]interface{}{
+			"type": "tool",
+			"name": "storyboard_decompose",
+		},
+	}
+
+	requestBody, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(baseURL, "/") + "/messages"
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("Content-Type", "application/json")
+
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（Claude, model=%s）：%w", modelID, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("读取 Claude 响应失败：%w", err)
+	}
+
+	var parsed struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Content []struct {
+			Type  string                 `json:"type"`
+			Text  string                 `json:"text"`
+			Name  string                 `json:"name"`
+			Input map[string]interface{} `json:"input"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("解析 Claude 响应失败：%w", err)
+	}
+
+	if resp.StatusCode >= 300 {
+		if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+			code := "E_PROVIDER_HTTP"
+			switch resp.StatusCode {
+			case 401, 403:
+				code = "E_HTTP_401"
+			case 429:
+				code = "E_HTTP_429"
+			}
+			return "", fmt.Errorf("[%s] 提供方返回错误（HTTP %d）：%s", code, resp.StatusCode, parsed.Error.Message)
+		}
+		return "", fmt.Errorf("[E_PROVIDER_HTTP] Claude 提供方返回错误（HTTP %d）", resp.StatusCode)
+	}
+
+	for _, item := range parsed.Content {
+		if item.Type == "tool_use" && item.Name == "storyboard_decompose" && item.Input != nil {
+			raw, _ := json.Marshal(item.Input)
+			return string(raw), nil
+		}
+	}
+	for _, item := range parsed.Content {
+		if item.Type == "text" && strings.TrimSpace(item.Text) != "" {
+			return strings.TrimSpace(item.Text), nil
+		}
+	}
+
+	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（Claude, model=%s）", modelID)
 }
 
 func loadCatalogMap(projectID uint) map[string]models.AssetCatalog {

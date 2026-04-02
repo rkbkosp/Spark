@@ -17,13 +17,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     projectVersion: 'v1.x',
     decomposeText: '',
     imageModelDefault: '',
-    apiConfig: {
-      llmModel: '',
-      provider: 'ark_default',
-      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-      apiKey: '',
-      replaceExisting: true,
-    },
+    replaceExistingOnDecompose: true,
   }),
 
   getters: {
@@ -64,13 +58,6 @@ export const useWorkspaceStore = defineStore('workspace', {
       };
     },
 
-    setApiConfig(partial) {
-      this.apiConfig = {
-        ...this.apiConfig,
-        ...partial,
-      };
-    },
-
     async fetchWorkspace(projectId, options = {}) {
       const preserveSelection = options.preserveSelection ?? true;
       this.loading = true;
@@ -86,9 +73,6 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.storyboards = ws.storyboards || [];
         this.assetCatalogs = ws.asset_catalogs || [];
         this.imageModelDefault = ws.image_model_default || '';
-        if (!this.apiConfig.llmModel) {
-          this.apiConfig.llmModel = ws.llm_model_default || '';
-        }
 
         const shotIds = this.storyboards.map((shot) => shot.id);
         if (!preserveSelection || !shotIds.includes(this.selectedShotId)) {
@@ -117,17 +101,6 @@ export const useWorkspaceStore = defineStore('workspace', {
       return data;
     },
 
-    async ensureHasGlobalAPIKey() {
-      try {
-        const ok = await window.go.main.App.HasAPIKey();
-        if (ok) return true;
-      } catch (err) {
-        return true;
-      }
-      this.error = t('workspace.apikey_missing');
-      return false;
-    },
-
     async refreshWorkspace(preserveSelection = true) {
       await this.fetchWorkspace(this.projectId, { preserveSelection });
     },
@@ -142,21 +115,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       const sourceText = (this.decomposeText || '').trim();
       if (!sourceText) throw new Error(t('workspace.source_required'));
 
-      if (this.apiConfig.provider === 'ark_default') {
-        const ok = await this.ensureHasGlobalAPIKey();
-        if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
-      } else if (!this.apiConfig.apiKey.trim()) {
-        throw new Error(t('workspace.separate_apikey_required'));
-      }
-
       await window.go.main.App.DecomposeStoryboardWithLLM({
         project_id: this.projectId,
         source_text: sourceText,
-        llm_model_id: this.apiConfig.llmModel,
-        provider: this.apiConfig.provider,
-        api_key: this.apiConfig.apiKey || '',
-        base_url: this.apiConfig.baseUrl || '',
-        replace_existing: !!this.apiConfig.replaceExisting,
+        replace_existing: !!this.replaceExistingOnDecompose,
       });
       await this.refreshWorkspace(false);
     },
@@ -210,8 +172,6 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async generateAssetImage(catalogId, prompt, inputImages = []) {
-      const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateAssetImage({
         catalog_id: Number(catalogId),
         model_id: this.imageModelDefault,
@@ -235,8 +195,6 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async generateShotFrame(storyboardId, frameType, prompt, inputImages = []) {
-      const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateShotFrame({
         storyboard_id: Number(storyboardId),
         frame_type: frameType,
@@ -287,8 +245,6 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async generateTake(takeId) {
-      const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateTakeVideo(Number(takeId));
       await this.refreshWorkspace(true);
     },

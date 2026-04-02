@@ -26,11 +26,90 @@ type App struct {
 	volcService *services.VolcEngineService
 }
 
+const (
+	settingLegacyArkAPIKey     = "ark_api_key"
+	settingImageArkAPIKey      = "image_ark_api_key"
+	settingVideoArkAPIKey      = "video_ark_api_key"
+	settingTextMode            = "text_mode"
+	settingTextModel           = "text_model"
+	settingTextVolcKeySource   = "text_volc_key_source"
+	settingTextVolcAPIKey      = "text_volc_api_key"
+	settingTextCustomInterface = "text_custom_interface"
+	settingTextCustomBaseURL   = "text_custom_base_url"
+	settingTextCustomAPIKey    = "text_custom_api_key"
+	textModeVolcengine         = "volcengine"
+	textModeCustom             = "custom"
+	textVolcKeySourceImage     = "image"
+	textVolcKeySourceVideo     = "video"
+	textVolcKeySourceManual    = "manual"
+	textCustomInterfaceOpenAI  = "openai_compatible"
+	textCustomInterfaceClaude  = "claude"
+)
+
+type ProviderAPISettings struct {
+	APIKey string `json:"api_key"`
+}
+
+type TextAPISettings struct {
+	Mode            string `json:"mode"`
+	Model           string `json:"model"`
+	VolcKeySource   string `json:"volc_key_source"`
+	VolcAPIKey      string `json:"volc_api_key"`
+	CustomInterface string `json:"custom_interface"`
+	CustomBaseURL   string `json:"custom_base_url"`
+	CustomAPIKey    string `json:"custom_api_key"`
+}
+
+type AppSettings struct {
+	Text  TextAPISettings     `json:"text"`
+	Image ProviderAPISettings `json:"image"`
+	Video ProviderAPISettings `json:"video"`
+}
+
 func (a *App) requireAPIKey() error {
 	if a.HasAPIKey() {
 		return nil
 	}
 	return fmt.Errorf("[E_APIKEY_MISSING] 未配置 API Key：请点击右上角【设置】填写 API Key 后再重试")
+}
+
+func normalizeTextMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case textModeCustom:
+		return textModeCustom
+	default:
+		return textModeVolcengine
+	}
+}
+
+func normalizeTextVolcKeySource(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case textVolcKeySourceVideo:
+		return textVolcKeySourceVideo
+	case textVolcKeySourceManual:
+		return textVolcKeySourceManual
+	default:
+		return textVolcKeySourceImage
+	}
+}
+
+func normalizeTextCustomInterface(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case textCustomInterfaceClaude:
+		return textCustomInterfaceClaude
+	default:
+		return textCustomInterfaceOpenAI
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // NewApp creates a new App application struct
@@ -54,30 +133,171 @@ func (a *App) startup(ctx context.Context) {
 // Settings
 // ============================================================
 
-// GetSavedAPIKey retrieves the API key from database or environment
-func (a *App) GetSavedAPIKey() string {
+func (a *App) getRawSettingValue(key string) string {
 	var setting models.Setting
-	if err := models.DB.Where("`key` = ?", "ark_api_key").First(&setting).Error; err != nil {
-		return os.Getenv("ARK_API_KEY")
+	if err := models.DB.Where("`key` = ?", key).First(&setting).Error; err != nil {
+		return ""
 	}
-	return setting.Value
+	return strings.TrimSpace(setting.Value)
 }
 
-// UpdateAPIKey saves the API key and updates the service
+func (a *App) getLegacyAPIKey() string {
+	return firstNonEmpty(a.getRawSettingValue(settingLegacyArkAPIKey), os.Getenv("ARK_API_KEY"))
+}
+
+func (a *App) getImageAPIKey() string {
+	return firstNonEmpty(a.getRawSettingValue(settingImageArkAPIKey), a.getLegacyAPIKey())
+}
+
+func (a *App) getVideoAPIKey() string {
+	return firstNonEmpty(a.getRawSettingValue(settingVideoArkAPIKey), a.getLegacyAPIKey())
+}
+
+func (a *App) requireImageAPIKey() error {
+	if strings.TrimSpace(a.getImageAPIKey()) != "" {
+		return nil
+	}
+	return fmt.Errorf("[E_APIKEY_MISSING] 未配置出图 API Key：请在【设置】里填写“出图 / 火山引擎 API Key”后再重试")
+}
+
+func (a *App) requireVideoAPIKey() error {
+	if strings.TrimSpace(a.getVideoAPIKey()) != "" {
+		return nil
+	}
+	return fmt.Errorf("[E_APIKEY_MISSING] 未配置视频 API Key：请在【设置】里填写“出视频 / 火山引擎 API Key”后再重试")
+}
+
+func (a *App) getAppSettingsData() AppSettings {
+	settings := AppSettings{
+		Text: TextAPISettings{
+			Mode:            normalizeTextMode(a.getRawSettingValue(settingTextMode)),
+			Model:           strings.TrimSpace(a.getRawSettingValue(settingTextModel)),
+			VolcKeySource:   normalizeTextVolcKeySource(a.getRawSettingValue(settingTextVolcKeySource)),
+			VolcAPIKey:      strings.TrimSpace(a.getRawSettingValue(settingTextVolcAPIKey)),
+			CustomInterface: normalizeTextCustomInterface(a.getRawSettingValue(settingTextCustomInterface)),
+			CustomBaseURL:   strings.TrimSpace(a.getRawSettingValue(settingTextCustomBaseURL)),
+			CustomAPIKey:    strings.TrimSpace(a.getRawSettingValue(settingTextCustomAPIKey)),
+		},
+		Image: ProviderAPISettings{
+			APIKey: a.getImageAPIKey(),
+		},
+		Video: ProviderAPISettings{
+			APIKey: a.getVideoAPIKey(),
+		},
+	}
+	if settings.Text.Model == "" {
+		settings.Text.Model = getDefaultLLMModel()
+	}
+	return settings
+}
+
+func saveSettingTx(tx *gorm.DB, key string, value string) error {
+	return tx.Where("`key` = ?", key).Assign(models.Setting{Value: value}).FirstOrCreate(&models.Setting{Key: key}).Error
+}
+
+func (a *App) syncDefaultVolcClient() {
+	if a.volcService == nil {
+		return
+	}
+	a.volcService.SetAPIKey(a.GetSavedAPIKey())
+}
+
+// GetAppSettings returns the grouped provider settings used by the project page.
+func (a *App) GetAppSettings() (*AppSettings, error) {
+	settings := a.getAppSettingsData()
+	return &settings, nil
+}
+
+// UpdateAppSettings saves the grouped provider settings.
+func (a *App) UpdateAppSettings(settings AppSettings) error {
+	if a.volcService == nil {
+		return fmt.Errorf("[E_SERVICE_NOT_READY] 服务尚未初始化，请重启应用后再试")
+	}
+
+	textMode := normalizeTextMode(settings.Text.Mode)
+	textModel := strings.TrimSpace(settings.Text.Model)
+	textVolcKeySource := normalizeTextVolcKeySource(settings.Text.VolcKeySource)
+	textVolcAPIKey := strings.TrimSpace(settings.Text.VolcAPIKey)
+	textCustomInterface := normalizeTextCustomInterface(settings.Text.CustomInterface)
+	textCustomBaseURL := strings.TrimSpace(settings.Text.CustomBaseURL)
+	textCustomAPIKey := strings.TrimSpace(settings.Text.CustomAPIKey)
+	imageAPIKey := strings.TrimSpace(settings.Image.APIKey)
+	videoAPIKey := strings.TrimSpace(settings.Video.APIKey)
+	legacyAPIKey := ""
+	if imageAPIKey != "" && imageAPIKey == videoAPIKey {
+		legacyAPIKey = imageAPIKey
+	}
+
+	tx := models.DB.Begin()
+	if tx.Error != nil {
+		return fmt.Errorf("[E_DB_WRITE] 保存设置失败：%w", tx.Error)
+	}
+
+	if err := saveSettingTx(tx, settingTextMode, textMode); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本模式失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextModel, textModel); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本模型失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextVolcKeySource, textVolcKeySource); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本火山引擎 Key 来源失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextVolcAPIKey, textVolcAPIKey); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本火山引擎 Key 失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextCustomInterface, textCustomInterface); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本自定义接口失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextCustomBaseURL, textCustomBaseURL); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本 Base URL 失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingTextCustomAPIKey, textCustomAPIKey); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存文本自定义 API Key 失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingImageArkAPIKey, imageAPIKey); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存出图 API Key 失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingVideoArkAPIKey, videoAPIKey); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存视频 API Key 失败：%w", err)
+	}
+	if err := saveSettingTx(tx, settingLegacyArkAPIKey, legacyAPIKey); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("[E_DB_WRITE] 保存兼容 API Key 失败：%w", err)
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return fmt.Errorf("[E_DB_WRITE] 保存设置失败：%w", err)
+	}
+
+	a.syncDefaultVolcClient()
+	return nil
+}
+
+// GetSavedAPIKey retrieves a legacy-compatible API key from database or environment.
+func (a *App) GetSavedAPIKey() string {
+	return firstNonEmpty(a.getImageAPIKey(), a.getVideoAPIKey(), a.getLegacyAPIKey())
+}
+
+// UpdateAPIKey saves a legacy-compatible unified API key and updates both image/video settings.
 func (a *App) UpdateAPIKey(apiKey string) error {
 	key := strings.TrimSpace(apiKey)
 	if key == "" {
 		return fmt.Errorf("[E_APIKEY_EMPTY] API Key 不能为空")
 	}
-	if a.volcService == nil {
-		return fmt.Errorf("[E_SERVICE_NOT_READY] 服务尚未初始化，请重启应用后再试")
-	}
-
-	if err := models.DB.Where("`key` = ?", "ark_api_key").Assign(models.Setting{Value: key}).FirstOrCreate(&models.Setting{Key: "ark_api_key"}).Error; err != nil {
-		return fmt.Errorf("[E_DB_WRITE] 保存 API Key 失败：%w", err)
-	}
-	a.volcService.SetAPIKey(key)
-	return nil
+	return a.UpdateAppSettings(AppSettings{
+		Text:  a.getAppSettingsData().Text,
+		Image: ProviderAPISettings{APIKey: key},
+		Video: ProviderAPISettings{APIKey: key},
+	})
 }
 
 // HasAPIKey checks if an API key is configured
@@ -642,7 +862,7 @@ func (a *App) UpdateStoryboard(params UpdateStoryboardParams) error {
 
 // GenerateTakeVideo starts video generation for a take
 func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
-	if err := a.requireAPIKey(); err != nil {
+	if err := a.requireVideoAPIKey(); err != nil {
 		return nil, err
 	}
 
@@ -703,7 +923,9 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("提示词为空：请先填写视频提示词")
 	}
 
-	taskID, err := a.volcService.CreateVideoTask(
+	videoClient := a.volcService.BuildClient(a.getVideoAPIKey())
+	taskID, err := a.volcService.CreateVideoTaskWithClient(
+		videoClient,
 		take.ModelID, finalPrompt, firstFrameURL, lastFrameURL,
 		take.Ratio, take.Duration, take.GenerateAudio,
 		take.ServiceTier, take.ExpiresAfter,
@@ -756,7 +978,8 @@ func (a *App) GetTakeStatus(id uint) (*TakeStatusResult, error) {
 		}
 	}
 
-	resp, err := a.volcService.GetTaskStatus(take.TaskID)
+	videoClient := a.volcService.BuildClient(a.getVideoAPIKey())
+	resp, err := a.volcService.GetTaskStatusWithClient(videoClient, take.TaskID)
 	if err != nil {
 		return &TakeStatusResult{
 			Status:       take.Status,
