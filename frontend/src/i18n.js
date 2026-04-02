@@ -213,7 +213,7 @@ export const i18nData = {
     'workbench.history.collapse': 'Collapse history',
     'workbench.history.loaded': '{loaded}/{total} loaded',
     'workbench.prompt_ref_hint': 'Use @asset_id or @asset_name in prompts. The app will expand names and attach active reference images automatically.',
-    'workbench.character_prompt_standard_hint': 'Character prompts must use this order: front + back dual view, age, gender, nationality, identity, appearance, outfit, hairstyle, temperament, era/material style, art style. Even if the script only shows back views or hidden faces, still generate a frontal face view.',
+    'workbench.character_prompt_standard_hint': 'Character prompts must use this order: front frontal-face + back dual view, age, gender, nationality, identity, appearance, outfit, hairstyle, temperament, era/material style, art style. Even if the script only shows back views or hidden faces, still generate a frontal face view.',
     'workbench.drop_replace_hint': 'Drag an image here to upload and replace the active reference',
 
     'workbench.provider.ark_default': 'Global Ark',
@@ -526,7 +526,7 @@ export const i18nData = {
     'workbench.history.collapse': '收起历史版本',
     'workbench.history.loaded': '已加载 {loaded}/{total}',
     'workbench.prompt_ref_hint': '提示词里可使用 @资产ID 或 @资产名称，App 会自动展开名称并附带当前激活的参考图。',
-    'workbench.character_prompt_standard_hint': '角色 prompt 必须按这个顺序写：人物正面+背面双视图、年龄、性别、国籍、身份、外形、服装、发型、气质、时代/材质风格、画风。即使剧本只出现背影或无脸，也必须生成正脸。',
+    'workbench.character_prompt_standard_hint': '角色 prompt 必须按这个顺序写：人物正面正脸+背面双视图、年龄、性别、国籍、身份、外形、服装、发型、气质、时代/材质风格、画风。即使剧本只出现背影或无脸，也必须生成正脸。',
     'workbench.drop_replace_hint': '把图片拖到这里即可上传并替换当前激活参考图',
 
     'workbench.provider.ark_default': '全局 Ark',

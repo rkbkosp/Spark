@@ -38,7 +38,7 @@ const (
 var promptAssetRefPattern = regexp.MustCompile(`@([\p{L}\p{N}_-]+)`)
 
 var characterPromptRequiredMarkers = []string{
-	"人物正面+背面双视图",
+	"人物正面正脸+背面双视图",
 	"年龄：",
 	"性别：",
 	"国籍：",
@@ -1661,9 +1661,6 @@ func validateCharacterPromptStandard(prompt string) error {
 		lastIndex = index
 	}
 
-	if !strings.Contains(normalized, "正脸") {
-		return fmt.Errorf("必须明确包含正脸要求")
-	}
 	if !strings.Contains(normalized, "正面") || !strings.Contains(normalized, "背面") {
 		return fmt.Errorf("必须同时包含正面和背面双视图")
 	}
@@ -2183,7 +2180,7 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 1) 输出必须是JSON，且必须符合给定schema；
 2) 每个分镜必须包含镜号、景别、运镜、画面内容、首帧提示词、是否需要尾帧、尾帧提示词、是否接力上一镜尾帧、视频提示词、角色、场景、特殊元素、风格、声音设计、预估时长；
 3) 角色/场景/元素/风格均需包含 id/name/prompt，并且 id/name 要稳定、可复用；
-4) 角色库 prompt 必须严格使用固定写法，按以下顺序输出且不得缺项：人物正面+背面双视图；年龄：...；性别：...；国籍：...；身份：...；外形：...；服装：...；发型：...；气质：...；时代/材质风格：...；画风：...；
+4) 角色库 prompt 必须严格使用固定写法，按以下顺序输出且不得缺项：人物正面正脸+背面双视图；年龄：...；性别：...；国籍：...；身份：...；外形：...；服装：...；发型：...；气质：...；时代/材质风格：...；画风：...；
 5) 角色库 prompt 必须明确包含人物正面正脸和背面双视图。即使整个剧本的人物设定都是无脸、遮脸、背影或不露正脸，也必须额外生成可用于角色设定图的正脸版本，不能省略正脸；
 6) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
 7) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
