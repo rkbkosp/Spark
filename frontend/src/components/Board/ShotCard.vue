@@ -1,7 +1,10 @@
 <template>
   <button
-    class="w-full text-left panel-surface p-3 transition border"
-    :class="selected ? 'border-zinc-500' : 'border-zinc-800 hover:border-zinc-700'"
+    class="w-full h-full text-left panel-surface p-3 transition border"
+    :class="[
+      selected ? 'border-zinc-500' : 'border-zinc-800 hover:border-zinc-700',
+      virtualized ? 'render-occluded-card' : '',
+    ]"
     @click="$emit('select', shot.id)"
   >
     <div class="flex items-center justify-between gap-2">
@@ -23,6 +26,10 @@ const props = defineProps({
     required: true,
   },
   selected: {
+    type: Boolean,
+    default: false,
+  },
+  virtualized: {
     type: Boolean,
     default: false,
   },

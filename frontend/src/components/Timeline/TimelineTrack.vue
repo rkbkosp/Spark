@@ -9,7 +9,10 @@
         v-for="shot in storyboards"
         :key="shot.id"
         class="w-full rounded-md border px-3 py-2 text-left transition"
-        :class="shot.id === selectedShotId ? 'border-zinc-500 bg-zinc-800/80' : 'border-zinc-800 bg-zinc-900 hover:border-zinc-700'"
+        :class="[
+          shot.id === selectedShotId ? 'border-zinc-500 bg-zinc-800/80' : 'border-zinc-800 bg-zinc-900 hover:border-zinc-700',
+          storyboards.length > 60 ? 'render-occluded-card' : '',
+        ]"
         @click="$emit('select-shot', shot.id)"
       >
         <div class="text-xs text-zinc-400">{{ shot.shot_no || t('shot.default_title', { id: shot.id }) }}</div>

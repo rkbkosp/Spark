@@ -33,4 +33,9 @@
     overflow-wrap: anywhere;
     word-break: break-word;
   }
+
+  .render-occluded-card {
+    content-visibility: auto;
+    contain-intrinsic-size: 96px 160px;
+  }
 }

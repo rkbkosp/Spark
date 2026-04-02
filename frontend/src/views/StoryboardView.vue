@@ -21,17 +21,20 @@
           </n-tabs>
         </section>
 
-        <section class="panel-surface p-3 min-h-0 flex-1 overflow-auto">
+        <section class="panel-surface p-3 min-h-0 flex-1 overflow-hidden">
           <h3 class="panel-title mb-2">{{ t('workbench.shots') }}</h3>
-          <div class="space-y-2">
-            <ShotCard
-              v-for="shot in workspace.storyboards"
-              :key="shot.id"
-              :shot="shot"
-              :selected="shot.id === workspace.selectedShotId"
-              @select="workspace.selectShot"
-            />
-          </div>
+          <VirtualList class="min-h-0 flex-1" :items="workspace.storyboards" :item-height="88" :threshold="40">
+            <template #default="{ item: shot }">
+              <div class="h-full pb-2">
+                <ShotCard
+                  :shot="shot"
+                  :selected="shot.id === workspace.selectedShotId"
+                  virtualized
+                  @select="workspace.selectShot"
+                />
+              </div>
+            </template>
+          </VirtualList>
           <n-button class="mt-3 w-full" size="small" secondary @click="handleCreateShot">{{ t('workbench.create_shot') }}</n-button>
         </section>
       </div>
@@ -121,7 +124,12 @@
           <template v-if="assetTab !== 'frames'">
             <div v-if="filteredCatalogs.length === 0" class="text-xs text-zinc-500">{{ t('workbench.asset.empty') }}</div>
             <div v-else class="space-y-3">
-              <article v-for="catalog in filteredCatalogs" :key="catalog.id" class="border border-zinc-800 rounded p-2 space-y-2">
+              <article
+                v-for="catalog in filteredCatalogs"
+                :key="catalog.id"
+                class="border border-zinc-800 rounded p-2 space-y-2"
+                :class="largeAssetListEnabled ? 'render-occluded-card' : ''"
+              >
                 <div class="text-xs text-zinc-500">{{ catalog.asset_code }}</div>
                 <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
                 <n-input v-model:value="getAssetDraft(catalog).prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.prompt')" />
@@ -265,22 +273,26 @@
                 {{ isTakeVersionsExpanded(selectedShot.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: selectedShot.take_count }) }}
               </n-button>
             </div>
-            <button
-              v-for="take in getDisplayedTakes(selectedShot)"
-              :key="take.id"
-              class="w-full text-left border rounded px-2 py-1.5 text-xs"
-              :class="workspace.selectedTake?.id === take.id ? 'border-zinc-500 bg-zinc-800' : 'border-zinc-800 bg-zinc-900'"
-              @click="workspace.selectTake(selectedShot.id, take.id)"
-            >
-              <div class="flex justify-between items-center">
-                <span>{{ take.is_good ? `❤️ ${t('take.default_title', { id: take.id })}` : t('take.default_title', { id: take.id }) }}</span>
-                <span class="text-zinc-400">{{ translateStatus(take.status) }}</span>
-              </div>
-              <div class="flex gap-1 mt-1">
-                <n-button size="tiny" quaternary @click.stop="handleToggleGoodTake(take.id)">{{ take.is_good ? t('btn.unmark_good') : t('btn.mark_good') }}</n-button>
-                <n-button size="tiny" quaternary @click.stop="handleGenerateTake(take.id)">{{ t('btn.generate') }}</n-button>
-              </div>
-            </button>
+            <VirtualList class="max-h-[360px]" :items="getDisplayedTakes(selectedShot)" :item-height="82" :threshold="30">
+              <template #default="{ item: take }">
+                <div class="h-full pb-2">
+                  <button
+                    class="w-full h-full text-left border rounded px-2 py-1.5 text-xs render-occluded-card"
+                    :class="workspace.selectedTake?.id === take.id ? 'border-zinc-500 bg-zinc-800' : 'border-zinc-800 bg-zinc-900'"
+                    @click="workspace.selectTake(selectedShot.id, take.id)"
+                  >
+                    <div class="flex justify-between items-center">
+                      <span>{{ take.is_good ? `❤️ ${t('take.default_title', { id: take.id })}` : t('take.default_title', { id: take.id }) }}</span>
+                      <span class="text-zinc-400">{{ translateStatus(take.status) }}</span>
+                    </div>
+                    <div class="flex gap-1 mt-1">
+                      <n-button size="tiny" quaternary @click.stop="handleToggleGoodTake(take.id)">{{ take.is_good ? t('btn.unmark_good') : t('btn.mark_good') }}</n-button>
+                      <n-button size="tiny" quaternary @click.stop="handleGenerateTake(take.id)">{{ t('btn.generate') }}</n-button>
+                    </div>
+                  </button>
+                </div>
+              </template>
+            </VirtualList>
           </div>
         </section>
       </div>
@@ -303,6 +315,7 @@ import {
 } from 'naive-ui';
 import MainLayout from '@/layouts/MainLayout.vue';
 import ShotCard from '@/components/Board/ShotCard.vue';
+import VirtualList from '@/components/Common/VirtualList.vue';
 import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
 import LegacyStoryboardV2Bridge from '@/components/LegacyStoryboardV2Bridge.vue';
@@ -407,6 +420,7 @@ const videoBindingDetail = computed(() => (
     ? t('workbench.binding.video.configured')
     : t('workbench.binding.video.missing')
 ));
+const largeAssetListEnabled = computed(() => filteredCatalogs.value.length > 30);
 
 function getRefLabel(key) {
   return t(`ref.${key}`);
