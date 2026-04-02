@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const startupDownloadScanLimit = 100
+
 var takeUpdatedEmitter func(uint)
 
 func RegisterTakeUpdatedEmitter(fn func(uint)) {
@@ -120,12 +122,30 @@ func DownloadTakeAssetsAsync(takeID uint) {
 	}()
 }
 
-// ScanAndDownloadMissing scans all succeeded takes and downloads missing assets
-func ScanAndDownloadMissing() {
-	log.Println("Starting asset scan...")
+func loadStartupDownloadCandidates(limit int) []models.Take {
+	if limit <= 0 {
+		limit = startupDownloadScanLimit
+	}
 
 	var takes []models.Take
-	models.DB.Where("status = ?", "Succeeded").Find(&takes)
+	models.DB.
+		Where(
+			"status = ? AND (download_status IN ? OR download_status = '' OR local_video_path = '' OR local_last_frame_path = '')",
+			"Succeeded",
+			[]string{"pending", "failed", "downloading"},
+		).
+		Order("created_at desc").
+		Limit(limit).
+		Find(&takes)
+
+	return takes
+}
+
+// ScanAndDownloadMissing scans a bounded set of succeeded takes and downloads missing assets.
+func ScanAndDownloadMissing(limit int) {
+	log.Printf("Starting asset scan (limit=%d)...", limit)
+
+	takes := loadStartupDownloadCandidates(limit)
 
 	downloadCount := 0
 	for _, take := range takes {
@@ -175,7 +195,7 @@ func StartBackgroundDownloader() {
 	// Run initial scan after a short delay
 	go func() {
 		time.Sleep(2 * time.Second)
-		ScanAndDownloadMissing()
+		ScanAndDownloadMissing(startupDownloadScanLimit)
 	}()
 }
 
