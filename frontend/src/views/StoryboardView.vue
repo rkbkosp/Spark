@@ -218,6 +218,9 @@
                       :placeholder="t('workbench.field.prompt')"
                       @asset-click="handlePromptAssetClick"
                     />
+                    <div v-if="catalog.asset_type === 'character'" class="text-[11px] text-amber-300/90">
+                      {{ t('workbench.character_prompt_standard_hint') }}
+                    </div>
                     <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
                     <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
                     <div class="flex gap-2 flex-wrap">

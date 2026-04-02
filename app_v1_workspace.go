@@ -37,6 +37,20 @@ const (
 
 var promptAssetRefPattern = regexp.MustCompile(`@([\p{L}\p{N}_-]+)`)
 
+var characterPromptRequiredMarkers = []string{
+	"人物正面+背面双视图",
+	"年龄：",
+	"性别：",
+	"国籍：",
+	"身份：",
+	"外形：",
+	"服装：",
+	"发型：",
+	"气质：",
+	"时代/材质风格：",
+	"画风：",
+}
+
 type EntityRef struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -1610,6 +1624,52 @@ func normalizeRefs(assetType string, refs []EntityRef, shotIndex int) []EntityRe
 	return out
 }
 
+func validateCharacterPromptStandards(shots []llmDecomposeShot) error {
+	for shotIndex, shot := range shots {
+		for charIndex, ref := range shot.Characters {
+			if err := validateCharacterPromptStandard(ref.Prompt); err != nil {
+				label := strings.TrimSpace(ref.Name)
+				if label == "" {
+					label = strings.TrimSpace(ref.ID)
+				}
+				if label == "" {
+					label = fmt.Sprintf("角色%d", charIndex+1)
+				}
+				return fmt.Errorf("第%d镜角色“%s”的 prompt 不符合规范：%w", shotIndex+1, label, err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateCharacterPromptStandard(prompt string) error {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" {
+		return fmt.Errorf("不能为空")
+	}
+	normalized := strings.NewReplacer(":", "：", "\n", "", "\r", "", "\t", "", " ", "").Replace(trimmed)
+
+	lastIndex := -1
+	for _, marker := range characterPromptRequiredMarkers {
+		index := strings.Index(normalized, marker)
+		if index < 0 {
+			return fmt.Errorf("缺少“%s”字段", marker)
+		}
+		if index < lastIndex {
+			return fmt.Errorf("字段顺序必须为：%s", strings.Join(characterPromptRequiredMarkers, " -> "))
+		}
+		lastIndex = index
+	}
+
+	if !strings.Contains(normalized, "正脸") {
+		return fmt.Errorf("必须明确包含正脸要求")
+	}
+	if !strings.Contains(normalized, "正面") || !strings.Contains(normalized, "背面") {
+		return fmt.Errorf("必须同时包含正面和背面双视图")
+	}
+	return nil
+}
+
 func mergeRefs(a, b []EntityRef) []EntityRef {
 	seen := map[string]bool{}
 	out := make([]EntityRef, 0, len(a)+len(b))
@@ -2123,10 +2183,12 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 1) 输出必须是JSON，且必须符合给定schema；
 2) 每个分镜必须包含镜号、景别、运镜、画面内容、首帧提示词、是否需要尾帧、尾帧提示词、是否接力上一镜尾帧、视频提示词、角色、场景、特殊元素、风格、声音设计、预估时长；
 3) 角色/场景/元素/风格均需包含 id/name/prompt，并且 id/name 要稳定、可复用；
-4) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
-5) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
-6) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
-7) estimated_duration 仅允许 5 或 10。`
+4) 角色库 prompt 必须严格使用固定写法，按以下顺序输出且不得缺项：人物正面+背面双视图；年龄：...；性别：...；国籍：...；身份：...；外形：...；服装：...；发型：...；气质：...；时代/材质风格：...；画风：...；
+5) 角色库 prompt 必须明确包含人物正面正脸和背面双视图。即使整个剧本的人物设定都是无脸、遮脸、背影或不露正脸，也必须额外生成可用于角色设定图的正脸版本，不能省略正脸；
+6) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
+7) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
+8) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
+9) estimated_duration 仅允许 5 或 10。`
 
 	schema := map[string]interface{}{
 		"type": "object",
@@ -2216,6 +2278,9 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 		if err2 := json.Unmarshal([]byte(fallbackRaw), &decoded); err2 != nil {
 			return nil, fmt.Errorf("invalid llm json output after fallback: %w", err2)
 		}
+	}
+	if err := validateCharacterPromptStandards(decoded.Shots); err != nil {
+		return nil, err
 	}
 	return &decoded, nil
 }
