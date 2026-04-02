@@ -4,6 +4,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue';
+import { t } from '@/i18n.js';
 
 const props = defineProps({
   projectId: {
@@ -21,7 +22,7 @@ onMounted(async () => {
     const data = await window.go.main.App.GetProject(props.projectId);
     await renderStoryboardV2Page(container.value, props.projectId, data);
   } catch (err) {
-    container.value.innerHTML = `<div style="padding:12px;color:#f87171">加载 v2 页面失败：${String(err?.message || err || '')}</div>`;
+    container.value.innerHTML = `<div style="padding:12px;color:#f87171">${t('legacy.v2_load_failed', { message: String(err?.message || err || '') })}</div>`;
   }
 });
 </script>

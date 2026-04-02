@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { t } from '@/i18n.js';
 
 export const useWorkspaceStore = defineStore('workspace', {
   state: () => ({
@@ -104,7 +105,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         });
         this.selectedTakeByShot = nextMap;
       } catch (err) {
-        this.error = String(err?.message || err || '加载工作台失败');
+        this.error = String(err?.message || err || t('workspace.load_failed'));
       } finally {
         this.loading = false;
       }
@@ -123,7 +124,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       } catch (err) {
         return true;
       }
-      this.error = '[E_APIKEY_MISSING] 未配置 API Key，请先在设置中填写。';
+      this.error = t('workspace.apikey_missing');
       return false;
     },
 
@@ -139,13 +140,13 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async decomposeStoryboard() {
       const sourceText = (this.decomposeText || '').trim();
-      if (!sourceText) throw new Error('请先输入分镜文案或导入文件');
+      if (!sourceText) throw new Error(t('workspace.source_required'));
 
       if (this.apiConfig.provider === 'ark_default') {
         const ok = await this.ensureHasGlobalAPIKey();
-        if (!ok) throw new Error(this.error || '未配置 API Key');
+        if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       } else if (!this.apiConfig.apiKey.trim()) {
-        throw new Error('请先填写独立 API Key');
+        throw new Error(t('workspace.separate_apikey_required'));
       }
 
       await window.go.main.App.DecomposeStoryboardWithLLM({
@@ -210,7 +211,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async generateAssetImage(catalogId, prompt, inputImages = []) {
       const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || '未配置 API Key');
+      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateAssetImage({
         catalog_id: Number(catalogId),
         model_id: this.imageModelDefault,
@@ -235,7 +236,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async generateShotFrame(storyboardId, frameType, prompt, inputImages = []) {
       const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || '未配置 API Key');
+      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateShotFrame({
         storyboard_id: Number(storyboardId),
         frame_type: frameType,
@@ -287,7 +288,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async generateTake(takeId) {
       const ok = await this.ensureHasGlobalAPIKey();
-      if (!ok) throw new Error(this.error || '未配置 API Key');
+      if (!ok) throw new Error(this.error || t('workspace.apikey_missing'));
       await window.go.main.App.GenerateTakeVideo(Number(takeId));
       await this.refreshWorkspace(true);
     },

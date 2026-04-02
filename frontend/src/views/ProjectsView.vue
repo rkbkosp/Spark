@@ -3,15 +3,15 @@
     <div class="max-w-7xl mx-auto space-y-5">
       <div class="flex items-end justify-between gap-4">
         <div>
-          <h1 class="text-2xl font-semibold">Projects</h1>
-          <p class="text-sm text-zinc-400">管理你的 Seedance 项目</p>
+          <h1 class="text-2xl font-semibold">{{ t('projects.title') }}</h1>
+          <p class="text-sm text-zinc-400">{{ t('projects.subtitle') }}</p>
         </div>
 
         <div class="flex gap-2 items-center">
-          <n-input v-model:value="draft.name" placeholder="New Project Name" class="w-56" />
+          <n-input v-model:value="draft.name" :placeholder="t('projects.create.placeholder')" class="w-56" />
           <n-select v-model:value="draft.version" :options="versionOptions" class="w-40" />
           <n-select v-model:value="draft.ratio" :options="ratioOptions" class="w-28" />
-          <n-button type="primary" @click="createProject">创建</n-button>
+          <n-button type="primary" @click="createProject">{{ t('projects.create.btn') }}</n-button>
         </div>
       </div>
 
@@ -22,41 +22,41 @@
           <div class="flex justify-between items-start gap-3">
             <div>
               <h2 class="font-medium text-zinc-100">{{ project.name }}</h2>
-              <p class="text-xs text-zinc-400">ID {{ project.id }} · {{ project.aspect_ratio || '16:9' }}</p>
+              <p class="text-xs text-zinc-400">{{ t('projects.meta', { id: project.id, ratio: project.aspect_ratio || '16:9' }) }}</p>
             </div>
-            <n-button text type="error" @click="removeProject(project.id)">删除</n-button>
+            <n-button text type="error" @click="removeProject(project.id)">{{ t('btn.delete') }}</n-button>
           </div>
 
           <div class="mt-4 flex justify-between items-center">
             <span class="text-xs text-zinc-500">{{ project.model_version || 'v1.x' }}</span>
             <RouterLink :to="`/projects/${project.id}`" class="text-sm text-zinc-200 hover:text-zinc-50">
-              打开 →
+              {{ `${t('projects.open')} →` }}
             </RouterLink>
           </div>
         </article>
       </div>
 
       <section class="panel-surface p-4">
-        <h2 class="text-sm font-medium text-zinc-200 mb-3">开支统计</h2>
+        <h2 class="text-sm font-medium text-zinc-200 mb-3">{{ t('projects.stats.title') }}</h2>
         <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <div class="rounded border border-zinc-800 bg-zinc-950/60 p-3">
-            <p class="text-[11px] text-zinc-500">总视频数</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.total_videos') }}</p>
             <p class="text-xl font-semibold text-zinc-100">{{ formatCount(stats.total_videos) }}</p>
           </div>
           <div class="rounded border border-zinc-800 bg-zinc-950/60 p-3">
-            <p class="text-[11px] text-zinc-500">总 Token</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.total_tokens') }}</p>
             <p class="text-xl font-semibold text-zinc-100">{{ formatCount(stats.total_token_usage) }}</p>
-            <p class="text-[11px] text-zinc-500">输出 Token</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.output_tokens') }}</p>
           </div>
           <div class="rounded border border-zinc-800 bg-zinc-950/60 p-3">
-            <p class="text-[11px] text-zinc-500">总成本</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.total_cost') }}</p>
             <p class="text-xl font-semibold text-amber-300">{{ formatCurrency(stats.total_cost) }}</p>
-            <p class="text-[11px] text-zinc-500">Estimated</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.estimated') }}</p>
           </div>
           <div class="rounded border border-zinc-800 bg-zinc-950/60 p-3">
-            <p class="text-[11px] text-zinc-500">总节省</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.total_savings') }}</p>
             <p class="text-xl font-semibold text-emerald-300">{{ formatCurrency(stats.total_savings) }}</p>
-            <p class="text-[11px] text-zinc-500">vs Platform Price</p>
+            <p class="text-[11px] text-zinc-500">{{ t('projects.stats.vs_platform_price') }}</p>
           </div>
         </div>
       </section>
@@ -68,6 +68,7 @@
 import { RouterLink } from 'vue-router';
 import { onMounted, reactive, ref } from 'vue';
 import { NButton, NInput, NSelect } from 'naive-ui';
+import { getLocaleTag, t } from '@/i18n.js';
 
 const projects = ref([]);
 const stats = ref({});
@@ -80,8 +81,8 @@ const draft = reactive({
 });
 
 const versionOptions = [
-  { label: 'Seedance 2.0', value: 'v2.0' },
-  { label: 'Seedance 1.x', value: 'v1.x' },
+  { label: t('projects.version.v2'), value: 'v2.0' },
+  { label: t('projects.version.v1'), value: 'v1.x' },
 ];
 
 const ratioOptions = [
@@ -91,11 +92,13 @@ const ratioOptions = [
   { label: '21:9', value: '21:9' },
 ];
 
-const countFormatter = new Intl.NumberFormat('zh-CN', {
+const localeTag = getLocaleTag();
+
+const countFormatter = new Intl.NumberFormat(localeTag, {
   maximumFractionDigits: 0,
 });
 
-const currencyFormatter = new Intl.NumberFormat('zh-CN', {
+const currencyFormatter = new Intl.NumberFormat(localeTag, {
   style: 'currency',
   currency: 'CNY',
   minimumFractionDigits: 4,
@@ -117,7 +120,7 @@ async function loadProjects() {
     projects.value = data.projects || [];
     stats.value = data.stats || {};
   } catch (err) {
-    error.value = String(err?.message || err || '加载项目失败');
+    error.value = String(err?.message || err || t('projects.load_failed'));
   }
 }
 
@@ -135,19 +138,19 @@ async function createProject() {
     draft.name = '';
     await loadProjects();
   } catch (err) {
-    error.value = String(err?.message || err || '创建项目失败');
+    error.value = String(err?.message || err || t('projects.create_failed'));
   }
 }
 
 async function removeProject(id) {
-  if (!window.confirm('确认删除该项目？')) return;
+  if (!window.confirm(t('projects.delete_confirm'))) return;
 
   error.value = '';
   try {
     await window.go.main.App.DeleteProject(id);
     await loadProjects();
   } catch (err) {
-    error.value = String(err?.message || err || '删除项目失败');
+    error.value = String(err?.message || err || t('projects.delete_failed'));
   }
 }
 

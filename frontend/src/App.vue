@@ -8,23 +8,23 @@
           class="fixed right-4 bottom-4 z-50 border border-zinc-700 bg-zinc-900 text-zinc-100 rounded px-2 py-1 text-xs shadow-lg"
           @click="settingsVisible = true"
         >
-          Settings
+          {{ t('nav.settings') }}
         </button>
 
         <n-drawer v-model:show="settingsVisible" :width="360" placement="right">
-          <n-drawer-content title="设置">
+          <n-drawer-content :title="t('settings.title')">
             <div class="space-y-3">
               <div>
-                <div class="text-xs text-zinc-500 mb-1">语言</div>
+                <div class="text-xs text-zinc-500 mb-1">{{ t('settings.language') }}</div>
                 <n-select v-model:value="language" :options="langOptions" @update:value="handleLanguageChange" />
               </div>
 
               <div>
-                <div class="text-xs text-zinc-500 mb-1">API Key</div>
-                <n-input v-model:value="apiKey" type="password" placeholder="输入新的 API Key" />
+                <div class="text-xs text-zinc-500 mb-1">{{ t('settings.apikey') }}</div>
+                <n-input v-model:value="apiKey" type="password" :placeholder="t('settings.apikey.placeholder')" />
               </div>
 
-              <n-button type="primary" @click="handleSaveApiKey">保存</n-button>
+              <n-button type="primary" @click="handleSaveApiKey">{{ t('btn.save') }}</n-button>
             </div>
           </n-drawer-content>
         </n-drawer>
@@ -47,7 +47,7 @@ import {
   NMessageProvider,
   NSelect,
 } from 'naive-ui';
-import { getLanguage, setLanguage } from '@/i18n.js';
+import { getLanguage, setLanguage, t } from '@/i18n.js';
 
 const settingsVisible = ref(false);
 const apiKey = ref('');
@@ -107,16 +107,16 @@ function handleLanguageChange(next) {
 async function handleSaveApiKey() {
   const key = (apiKey.value || '').trim();
   if (!key) {
-    message.warning('请先填写 API Key');
+    message.warning(t('settings.apikey.required'));
     return;
   }
   try {
     await window.go.main.App.UpdateAPIKey(key);
     apiKey.value = '';
     settingsVisible.value = false;
-    message.success('API Key 已更新');
+    message.success(t('settings.apikey.updated'));
   } catch (err) {
-    message.error(String(err?.message || err || '更新 API Key 失败'));
+    message.error(String(err?.message || err || t('settings.apikey.update_failed')));
   }
 }
 </script>

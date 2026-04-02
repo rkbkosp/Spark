@@ -1,5 +1,7 @@
+import { t } from '@/i18n.js';
+
 export function formatError(err) {
-    if (err == null) return '未知错误';
+    if (err == null) return t('error.unknown');
 
     if (typeof err === 'string') return err;
 
@@ -47,23 +49,23 @@ function buildHints(rawMessage) {
     const lower = msg.toLowerCase();
 
     if (code === 'E_APIKEY_MISSING' || msg.includes('未配置 API Key') || msg.includes('API Key')) {
-        return '建议：打开右上角【设置】填写 API Key；确认 Key 有效且未过期。';
+        return t('error.hint.apikey_missing');
     }
 
     if (code === 'E_HTTP_401' || lower.includes('401') || lower.includes('unauthorized') || msg.includes('鉴权') || msg.includes('无权限')) {
-        return '建议：API Key 可能无效/无权限；请在【设置】更新正确的 Key。';
+        return t('error.hint.unauthorized');
     }
 
     if (code === 'E_HTTP_429' || lower.includes('429') || lower.includes('rate limit') || msg.includes('限流')) {
-        return '建议：请求过于频繁/被限流；稍等 30-60 秒后重试，或降低并发操作。';
+        return t('error.hint.rate_limit');
     }
 
     if (lower.includes('timeout') || lower.includes('deadline exceeded') || msg.includes('超时')) {
-        return '建议：网络可能不稳定；请检查代理/网络后重试（离线 flex 任务可适当提高超时）。';
+        return t('error.hint.timeout');
     }
 
     if (lower.includes('connection refused') || lower.includes('network') || msg.includes('网络')) {
-        return '建议：检查网络/代理配置，确认可以访问服务端地址。';
+        return t('error.hint.network');
     }
 
     return '';

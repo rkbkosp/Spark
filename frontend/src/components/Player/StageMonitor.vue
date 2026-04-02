@@ -1,7 +1,7 @@
 <template>
   <section class="panel-surface h-full p-3 flex flex-col min-h-0">
     <header class="flex items-center justify-between mb-3">
-      <h3 class="panel-title">Stage Monitor</h3>
+      <h3 class="panel-title">{{ t('stage.title') }}</h3>
       <span class="text-xs text-zinc-400">{{ statusText }}</span>
     </header>
 
@@ -15,16 +15,17 @@
       <img
         v-else-if="frameSrc"
         :src="frameSrc"
-        alt="Last frame"
+        :alt="t('stage.last_frame_alt')"
         class="max-w-full max-h-full object-contain"
       >
-      <div v-else class="text-sm text-zinc-500">暂无可预览素材</div>
+      <div v-else class="text-sm text-zinc-500">{{ t('stage.no_preview') }}</div>
     </div>
   </section>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import { t, translateStatus } from '@/i18n.js';
 
 const props = defineProps({
   take: {
@@ -35,5 +36,5 @@ const props = defineProps({
 
 const videoSrc = computed(() => props.take?.local_video_path || props.take?.video_url || '');
 const frameSrc = computed(() => props.take?.local_last_frame_path || props.take?.last_frame_url || '');
-const statusText = computed(() => props.take?.status || 'idle');
+const statusText = computed(() => translateStatus(props.take?.status));
 </script>
