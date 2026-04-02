@@ -2,15 +2,33 @@ package models
 
 import (
 	"fmt"
+	"log"
+	"os"
 	"seedance-client/config"
+	"strings"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormLogger "gorm.io/gorm/logger"
 )
 
 func InitDB() {
 	var err error
-	DB, err = gorm.Open(sqlite.Open(config.DBPath()), &gorm.Config{})
+	gormConfig := &gorm.Config{}
+	if sqlitePerfEnabled() {
+		gormConfig.Logger = gormLogger.New(
+			log.New(os.Stdout, "[gorm] ", log.LstdFlags),
+			gormLogger.Config{
+				SlowThreshold:             200 * time.Millisecond,
+				LogLevel:                  gormLogger.Warn,
+				IgnoreRecordNotFoundError: true,
+				Colorful:                  false,
+			},
+		)
+	}
+
+	DB, err = gorm.Open(sqlite.Open(config.DBPath()), gormConfig)
 	if err != nil {
 		panic("failed to connect database")
 	}
@@ -86,4 +104,9 @@ func ensureSQLiteIndexes() {
 			panic(fmt.Sprintf("failed to ensure sqlite index %q: %v", statement, err))
 		}
 	}
+}
+
+func sqlitePerfEnabled() bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv("SPARK_PROFILE")))
+	return value == "1" || value == "true" || value == "yes" || value == "on"
 }

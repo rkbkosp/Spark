@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { t } from '@/i18n.js';
 import { EventsOff, EventsOn } from '../../wailsjs/runtime/runtime.js';
+import { perfEnd, perfStart } from '@/perf.js';
 
 const TAKE_UPDATED_EVENT = 'spark:take-updated';
 
@@ -214,6 +215,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async fetchWorkspace(projectId, options = {}) {
       const preserveSelection = options.preserveSelection ?? true;
+      const perfToken = perfStart();
       this.loading = true;
       this.error = '';
       if (projectId) this.projectId = Number(projectId);
@@ -244,6 +246,11 @@ export const useWorkspaceStore = defineStore('workspace', {
         });
         this.selectedTakeByShot = nextMap;
         this.ensureTakeEvents();
+        perfEnd('workspace.fetch', perfToken, {
+          projectId: this.projectId,
+          shots: this.storyboards.length,
+          payloadBytes: JSON.stringify(ws).length,
+        });
       } catch (err) {
         this.error = String(err?.message || err || t('workspace.load_failed'));
       } finally {
@@ -270,6 +277,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     async decomposeStoryboard() {
       const sourceText = (this.decomposeText || '').trim();
       if (!sourceText) throw new Error(t('workspace.source_required'));
+      const perfToken = perfStart();
 
       await window.go.main.App.DecomposeStoryboardWithLLM({
         project_id: this.projectId,
@@ -277,6 +285,9 @@ export const useWorkspaceStore = defineStore('workspace', {
         replace_existing: !!this.replaceExistingOnDecompose,
       });
       await this.refreshWorkspace(false);
+      perfEnd('storyboard.decompose', perfToken, {
+        projectId: this.projectId,
+      });
     },
 
     async createShot(afterStoryboardId = 0) {
@@ -411,7 +422,11 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async exportProject() {
+      const perfToken = perfStart();
       await window.go.main.App.ExportProject(Number(this.projectId));
+      perfEnd('project.export', perfToken, {
+        projectId: this.projectId,
+      });
     },
 
     updateTakeStatus(takeId, status) {

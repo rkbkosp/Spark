@@ -320,6 +320,7 @@ import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
 import LegacyStoryboardV2Bridge from '@/components/LegacyStoryboardV2Bridge.vue';
 import { appMessage, confirmAction, promptAction } from '@/confirm.js';
+import { perfEnd, perfStart } from '@/perf.js';
 import { useAppSettingsStore } from '@/stores/appSettings';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { t, translateStatus } from '@/i18n.js';
@@ -839,12 +840,17 @@ watch(
   () => route.params.id,
   async (id) => {
     if (!id) return;
+    const perfToken = perfStart();
     const detail = await workspace.fetchProjectMeta(Number(id));
     isV2.value = (detail?.project?.model_version || 'v1.x') === 'v2.0';
     workspace.stopPolling();
     if (isV2.value) return;
     await workspace.fetchWorkspace(Number(id), { preserveSelection: false });
     workspace.startPolling();
+    perfEnd('project.open.view', perfToken, {
+      projectId: Number(id),
+      shots: workspace.storyboards.length,
+    });
   },
   { immediate: true },
 );

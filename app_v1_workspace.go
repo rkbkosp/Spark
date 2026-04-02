@@ -223,6 +223,9 @@ type resolvedLLMConfig struct {
 // ============================================================
 
 func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
+	startedAt := time.Now()
+	defer logPerf("workspace.load", startedAt, "project_id", projectID)
+
 	var project models.Project
 	if err := models.DB.First(&project, projectID).Error; err != nil {
 		return nil, fmt.Errorf("project not found")
@@ -455,6 +458,9 @@ func (a *App) SelectStoryboardSourceFile() (*StoryboardSourceFile, error) {
 // ============================================================
 
 func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1WorkspaceData, error) {
+	startedAt := time.Now()
+	defer logPerf("storyboard.decompose", startedAt, "project_id", params.ProjectID)
+
 	if params.ProjectID == 0 {
 		return nil, fmt.Errorf("project_id is required")
 	}

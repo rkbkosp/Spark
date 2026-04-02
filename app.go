@@ -589,6 +589,9 @@ type ProjectDetailData struct {
 
 // GetProject returns project detail with storyboards and takes
 func (a *App) GetProject(id uint) (*ProjectDetailData, error) {
+	startedAt := time.Now()
+	defer logPerf("project.open", startedAt, "project_id", id)
+
 	var project models.Project
 	err := models.DB.Preload("Storyboards", func(db *gorm.DB) *gorm.DB {
 		return db.Order("id asc")
@@ -1207,6 +1210,9 @@ func (a *App) DeleteTake(id uint) (*DeleteTakeResult, error) {
 
 // ExportProject exports project videos as a ZIP with FCPXML via save dialog
 func (a *App) ExportProject(id uint) error {
+	startedAt := time.Now()
+	defer logPerf("project.export", startedAt, "project_id", id)
+
 	var project models.Project
 	if err := models.DB.Preload("Storyboards.Takes").First(&project, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -37,11 +37,13 @@ func ensureDownloadsDir() {
 // DownloadAsset downloads a file from URL and saves it locally
 func DownloadAsset(url string, ext string) (string, error) {
 	ensureDownloadsDir()
+	startedAt := time.Now()
 
 	filename := uuid.New().String() + ext
 	localPath := filepath.Join(config.DownloadsDir(), filename)
 
 	if err := DownloadURLToFile(url, localPath); err != nil {
+		log.Printf("[perf] label=download.failed duration_ms=%d url=%s error=%v", time.Since(startedAt).Milliseconds(), url, err)
 		return "", fmt.Errorf("failed to download: %w", err)
 	}
 
