@@ -1,0 +1,81 @@
+name: Cross Platform Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macOS-arm64
+            build_flags: ""
+            archive_name: Spark-macos-arm64.zip
+          - os: windows-latest
+            platform: Windows-amd64
+            build_flags: "-nsis"
+            archive_name: Spark-windows-amd64.zip
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          check-latest: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Build with Wails
+        run: wails build ${{ matrix.build_flags }}
+
+      - name: Package macOS artifact
+        if: runner.os == 'macOS'
+        run: |
+          cd build/bin
+          zip -r ../../${{ matrix.archive_name }} Spark.app
+
+      - name: Package Windows artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $artifacts = @()
+          if (Test-Path "build/bin/Spark.exe") {
+            $artifacts += "build/bin/Spark.exe"
+          }
+          Get-ChildItem -Path "build/bin" -Filter "*installer*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+            $artifacts += $_.FullName
+          }
+          if ($artifacts.Count -eq 0) {
+            throw "No Windows build artifact was produced."
+          }
+          Compress-Archive -Path $artifacts -DestinationPath "${{ matrix.archive_name }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ matrix.archive_name }}
+          if-no-files-found: error
