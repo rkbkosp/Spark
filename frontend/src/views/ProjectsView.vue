@@ -7,9 +7,17 @@
           <p class="text-sm text-zinc-400">{{ t('projects.subtitle') }}</p>
         </div>
 
-        <div class="flex gap-2 items-center">
+        <div class="flex flex-wrap gap-3 items-end justify-end">
           <n-input v-model:value="draft.name" :placeholder="t('projects.create.placeholder')" class="w-56" />
-          <n-select v-model:value="draft.version" :options="versionOptions" class="w-40" />
+          <div class="min-w-[15rem] rounded border border-zinc-800 bg-zinc-900/70 px-3 py-2">
+            <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-zinc-500">{{ t('projects.version') }}</div>
+            <n-radio-group v-model:value="draft.version" name="project-version">
+              <n-space vertical size="small">
+                <n-radio value="v2.0">{{ t('projects.version.v2') }}</n-radio>
+                <n-radio value="v1.x">{{ t('projects.version.v1') }}</n-radio>
+              </n-space>
+            </n-radio-group>
+          </div>
           <n-select v-model:value="draft.ratio" :options="ratioOptions" class="w-28" />
           <n-button type="primary" @click="createProject">{{ t('projects.create.btn') }}</n-button>
         </div>
@@ -28,7 +36,7 @@
           </div>
 
           <div class="mt-4 flex justify-between items-center">
-            <span class="text-xs text-zinc-500">{{ project.model_version || 'v1.x' }}</span>
+            <span class="text-xs text-zinc-500">{{ formatVersion(project.model_version) }}</span>
             <RouterLink :to="`/projects/${project.id}`" class="text-sm text-zinc-200 hover:text-zinc-50">
               {{ `${t('projects.open')} →` }}
             </RouterLink>
@@ -67,7 +75,7 @@
 <script setup>
 import { RouterLink } from 'vue-router';
 import { onMounted, reactive, ref } from 'vue';
-import { NButton, NInput, NSelect } from 'naive-ui';
+import { NButton, NInput, NRadio, NRadioGroup, NSelect, NSpace } from 'naive-ui';
 import { getLocaleTag, t } from '@/i18n.js';
 
 const projects = ref([]);
@@ -79,11 +87,6 @@ const draft = reactive({
   version: 'v2.0',
   ratio: '16:9',
 });
-
-const versionOptions = [
-  { label: t('projects.version.v2'), value: 'v2.0' },
-  { label: t('projects.version.v1'), value: 'v1.x' },
-];
 
 const ratioOptions = [
   { label: '16:9', value: '16:9' },
@@ -111,6 +114,10 @@ function formatCount(value) {
 
 function formatCurrency(value) {
   return currencyFormatter.format(Number(value || 0));
+}
+
+function formatVersion(value) {
+  return value === 'v2.0' ? t('projects.version.v2') : t('projects.version.v1');
 }
 
 async function loadProjects() {
