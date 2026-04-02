@@ -57,25 +57,31 @@
               <n-checkbox v-model:checked="shotDraft.needs_end_frame">{{ t('workbench.field.needs_end_frame') }}</n-checkbox>
               <n-checkbox v-model:checked="shotDraft.needs_tail_chain">{{ t('workbench.field.needs_tail_chain') }}</n-checkbox>
             </div>
-            <n-input
-              v-model:value="shotDraft.start_frame_prompt"
-              type="textarea"
-              :autosize="{ minRows: 2, maxRows: 4 }"
+            <PromptRefInput
+              v-model="shotDraft.start_frame_prompt"
+              :min-rows="2"
+              :max-rows="4"
+              :asset-index="promptAssetIndex"
               :placeholder="t('workbench.field.start_frame_prompt')"
+              @asset-click="handlePromptAssetClick"
             />
-            <n-input
-              v-model:value="shotDraft.end_frame_prompt"
-              type="textarea"
-              :autosize="{ minRows: 2, maxRows: 4 }"
+            <PromptRefInput
+              v-model="shotDraft.end_frame_prompt"
+              :min-rows="2"
+              :max-rows="4"
+              :asset-index="promptAssetIndex"
               :disabled="!shotDraft.needs_end_frame"
               :placeholder="t('workbench.field.end_frame_prompt')"
+              @asset-click="handlePromptAssetClick"
             />
             <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
-            <n-input
-              v-model:value="shotDraft.video_prompt"
-              type="textarea"
-              :autosize="{ minRows: 3, maxRows: 6 }"
+            <PromptRefInput
+              v-model="shotDraft.video_prompt"
+              :min-rows="3"
+              :max-rows="6"
+              :asset-index="promptAssetIndex"
               :placeholder="t('workbench.field.video_prompt')"
+              @asset-click="handlePromptAssetClick"
             />
             <n-input v-model:value="shotDraft.sound_design" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.sound_design')" />
 
@@ -152,7 +158,11 @@
                 v-for="catalog in filteredCatalogs"
                 :key="catalog.id"
                 class="border border-zinc-800 rounded p-2 space-y-2"
-                :class="largeAssetListEnabled ? 'render-occluded-card' : ''"
+                :data-asset-card-id="catalog.id"
+                :class="[
+                  largeAssetListEnabled ? 'render-occluded-card' : '',
+                  highlightedCatalogId === catalog.id ? 'border-amber-300/80 bg-amber-100/5 ring-2 ring-amber-200/40 shadow-[0_0_0_1px_rgba(253,224,71,0.18)]' : '',
+                ]"
               >
                 <div class="grid grid-cols-1 xl:grid-cols-[180px_minmax(0,1fr)] gap-3">
                   <div class="space-y-2">
@@ -199,7 +209,14 @@
                   </div>
                   <div class="space-y-2">
                     <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
-                    <n-input v-model:value="getAssetDraft(catalog).prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.prompt')" />
+                    <PromptRefInput
+                      v-model="getAssetDraft(catalog).prompt"
+                      :min-rows="2"
+                      :max-rows="4"
+                      :asset-index="promptAssetIndex"
+                      :placeholder="t('workbench.field.prompt')"
+                      @asset-click="handlePromptAssetClick"
+                    />
                     <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
                     <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
                     <div class="flex gap-2 flex-wrap">
@@ -292,11 +309,13 @@
                       <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
                     </button>
                   </div>
-                  <n-input
-                    v-model:value="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).prompt"
-                    type="textarea"
-                    :autosize="{ minRows: 2, maxRows: 3 }"
+                  <PromptRefInput
+                    v-model="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).prompt"
+                    :min-rows="2"
+                    :max-rows="3"
+                    :asset-index="promptAssetIndex"
                     :placeholder="t('workbench.field.frame_prompt')"
+                    @asset-click="handlePromptAssetClick"
                   />
                   <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
                   <n-input
@@ -337,7 +356,14 @@
           </div>
           <div v-if="!selectedShot || !workspace.selectedTake" class="text-xs text-zinc-500">{{ t('workbench.no_selected_shot_take') }}</div>
           <template v-else>
-            <n-input v-model:value="takeDraft.prompt" type="textarea" :autosize="{ minRows: 5, maxRows: 10 }" :placeholder="t('workbench.field.video_prompt')" />
+            <PromptRefInput
+              v-model="takeDraft.prompt"
+              :min-rows="5"
+              :max-rows="10"
+              :asset-index="promptAssetIndex"
+              :placeholder="t('workbench.field.video_prompt')"
+              @asset-click="handlePromptAssetClick"
+            />
             <n-select v-model:value="takeDraft.modelId" :options="modelOptions" />
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
               <n-select v-model:value="takeDraft.duration" :options="durationOptions" />
@@ -398,7 +424,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import {
   NButton,
@@ -412,6 +438,7 @@ import {
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime.js';
 import MainLayout from '@/layouts/MainLayout.vue';
 import ShotCard from '@/components/Board/ShotCard.vue';
+import PromptRefInput from '@/components/Common/PromptRefInput.vue';
 import VirtualList from '@/components/Common/VirtualList.vue';
 import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
@@ -476,6 +503,8 @@ const expandedTakeVersions = reactive({});
 const expandedAssetVersions = reactive({});
 const expandedFrameVersions = reactive({});
 const dropTargetStyle = Object.freeze({ '--wails-drop-target': 'drop' });
+const highlightedCatalogId = ref(null);
+let highlightedCatalogTimer = null;
 
 const projectId = computed(() => Number(route.params.id || 0));
 const selectedShot = computed(() => workspace.selectedShot);
@@ -491,6 +520,18 @@ const projectTitle = computed(() => {
 });
 
 const filteredCatalogs = computed(() => (workspace.assetCatalogs || []).filter((item) => item.asset_type === assetTab.value));
+const promptAssetIndex = computed(() => {
+  const index = {};
+  (workspace.assetCatalogs || []).forEach((catalog) => {
+    [catalog.asset_code, catalog.name, catalog.id].forEach((candidate) => {
+      const key = normalizePromptRefKey(candidate);
+      if (key && !index[key]) {
+        index[key] = catalog;
+      }
+    });
+  });
+  return index;
+});
 const modelOptions = computed(() => (workspace.models || []).map((m) => ({ label: m.name, value: m.id })));
 const textBindingTitle = computed(() => {
   const textSettings = appSettings.settings.text;
@@ -546,6 +587,10 @@ function parseMultilineList(value) {
     .filter(Boolean);
 }
 
+function normalizePromptRefKey(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
 function toMediaSrc(path) {
   const raw = String(path || '').trim();
   if (!raw) return '';
@@ -571,6 +616,42 @@ function getFramePromptFallback(shot, frameType) {
   if (!shot) return '';
   if (frameType === 'start') return shot.start_frame_prompt || shot.frame_content || '';
   return shot.end_frame_prompt || shot.frame_content || '';
+}
+
+function setHighlightedCatalog(catalogId) {
+  const nextId = Number(catalogId || 0) || null;
+  highlightedCatalogId.value = nextId;
+  if (highlightedCatalogTimer) {
+    window.clearTimeout(highlightedCatalogTimer);
+    highlightedCatalogTimer = null;
+  }
+  if (!nextId) return;
+  highlightedCatalogTimer = window.setTimeout(() => {
+    if (highlightedCatalogId.value === nextId) {
+      highlightedCatalogId.value = null;
+    }
+    highlightedCatalogTimer = null;
+  }, 2200);
+}
+
+async function handlePromptAssetClick(asset) {
+  const catalogId = Number(asset?.id || 0);
+  if (!catalogId) return;
+  panelMode.value = 'assets';
+  if (asset?.asset_type) {
+    assetTab.value = asset.asset_type;
+  }
+  setHighlightedCatalog(catalogId);
+  await nextTick();
+  await nextTick();
+  const target = document.querySelector(`[data-asset-card-id="${catalogId}"]`);
+  if (target) {
+    target.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+      inline: 'nearest',
+    });
+  }
 }
 
 function handleMediaDragStart(event, absolutePath, relativePath, label = 'image') {
@@ -1057,6 +1138,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   workspace.stopPolling();
+  if (highlightedCatalogTimer) {
+    window.clearTimeout(highlightedCatalogTimer);
+    highlightedCatalogTimer = null;
+  }
   try {
     OnFileDropOff();
   } catch (err) {
