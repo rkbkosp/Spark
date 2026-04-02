@@ -9,10 +9,10 @@
 
         <div class="flex flex-wrap gap-3 items-end justify-end">
           <n-input v-model:value="draft.name" :placeholder="t('projects.create.placeholder')" class="w-56" />
-          <div class="min-w-[15rem] rounded border border-zinc-800 bg-zinc-900/70 px-3 py-2">
+          <div class="rounded border border-zinc-800 bg-zinc-900/70 px-3 py-2">
             <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-zinc-500">{{ t('projects.version') }}</div>
             <n-radio-group v-model:value="draft.version" name="project-version">
-              <n-space vertical size="small">
+              <n-space size="large" wrap>
                 <n-radio value="v2.0">{{ t('projects.version.v2') }}</n-radio>
                 <n-radio value="v1.x">{{ t('projects.version.v1') }}</n-radio>
               </n-space>
