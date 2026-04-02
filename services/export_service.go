@@ -15,6 +15,7 @@ import (
 	"seedance-client/models"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // FCPXML 1.9 compatible structures for DaVinci Resolve
@@ -327,6 +328,12 @@ func CreateExportZIP(w io.Writer, projectName string, exports []ExportData) erro
 	zipWriter := zip.NewWriter(w)
 	defer zipWriter.Close()
 
+	remoteCache, cleanup, err := prefetchRemoteExportSources(exports, 3)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
 	// Default properties
 	width, height := 1280, 720
 	frameDuration := "100/2400s" // 24fps default
@@ -335,22 +342,14 @@ func CreateExportZIP(w io.Writer, projectName string, exports []ExportData) erro
 	if len(exports) > 0 {
 		firstSrc := strings.TrimSpace(exports[0].VideoURL)
 		if isHTTPURL(firstSrc) {
-			tempFile, err := os.CreateTemp("", "scan_video_*.mp4")
-			if err == nil {
-				defer os.Remove(tempFile.Name()) // Clean up
-				defer tempFile.Close()
-
-				// Download full file to temp so we can seek.
-				if err := DownloadVideo(firstSrc, tempFile.Name()); err == nil {
-					f, err := os.Open(tempFile.Name())
+			if cachedPath, ok := remoteCache[firstSrc]; ok {
+				if f, err := os.Open(cachedPath); err == nil {
+					defer f.Close()
+					w, h, fd, err := GetVideoProperties(f)
 					if err == nil {
-						defer f.Close()
-						w, h, fd, err := GetVideoProperties(f)
-						if err == nil {
-							width = w
-							height = h
-							frameDuration = fd
-						}
+						width = w
+						height = h
+						frameDuration = fd
 					}
 				}
 			}
@@ -386,7 +385,7 @@ func CreateExportZIP(w io.Writer, projectName string, exports []ExportData) erro
 
 	// Add each video (remote download or local file copy)
 	for _, exp := range exports {
-		if err := addVideoToZip(zipWriter, exp.Filename, exp.VideoURL); err != nil {
+		if err := addVideoToZip(zipWriter, exp.Filename, exp.VideoURL, remoteCache); err != nil {
 			return fmt.Errorf("failed to add video %s: %w", exp.Filename, err)
 		}
 	}
@@ -603,7 +602,7 @@ func GetVideoProperties(r io.ReadSeeker) (int, int, string, error) {
 }
 
 // addVideoToZip downloads a video and adds it to the ZIP
-func addVideoToZip(zw *zip.Writer, filename, url string) error {
+func addVideoToZip(zw *zip.Writer, filename, url string, remoteCache map[string]string) error {
 	src := strings.TrimSpace(url)
 	videoFile, err := zw.Create(filename)
 	if err != nil {
@@ -611,7 +610,11 @@ func addVideoToZip(zw *zip.Writer, filename, url string) error {
 	}
 
 	if isHTTPURL(src) {
-		return downloadURLToWriter(context.Background(), src, videoFile)
+		if cachedPath, ok := remoteCache[src]; ok {
+			src = cachedPath
+		} else {
+			return downloadURLToWriter(context.Background(), src, videoFile)
+		}
 	}
 
 	abs := resolveLocalPath(src)
@@ -686,6 +689,78 @@ func GetTempDir() (string, error) {
 // DownloadVideo downloads a video to a local file
 func DownloadVideo(url, destPath string) error {
 	return DownloadURLToFile(url, destPath)
+}
+
+func prefetchRemoteExportSources(exports []ExportData, maxConcurrency int) (map[string]string, func(), error) {
+	cache := map[string]string{}
+	remoteSources := make([]string, 0)
+	seen := map[string]struct{}{}
+	for _, exp := range exports {
+		src := strings.TrimSpace(exp.VideoURL)
+		if !isHTTPURL(src) {
+			continue
+		}
+		if _, ok := seen[src]; ok {
+			continue
+		}
+		seen[src] = struct{}{}
+		remoteSources = append(remoteSources, src)
+	}
+
+	if len(remoteSources) == 0 {
+		return cache, func() {}, nil
+	}
+
+	if maxConcurrency <= 0 {
+		maxConcurrency = 1
+	}
+
+	tempDir, err := os.MkdirTemp("", "spark-export-cache-*")
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("failed to create export cache dir: %w", err)
+	}
+
+	cleanup := func() {
+		_ = os.RemoveAll(tempDir)
+	}
+
+	var (
+		firstErr error
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, maxConcurrency)
+	)
+
+	for index, src := range remoteSources {
+		wg.Add(1)
+		go func(source string, i int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			filename := filepath.Join(tempDir, fmt.Sprintf("%03d.mp4", i))
+			if err := DownloadVideo(source, filename); err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("failed to prefetch export source %s: %w", source, err)
+				}
+				mu.Unlock()
+				return
+			}
+
+			mu.Lock()
+			cache[source] = filename
+			mu.Unlock()
+		}(src, index)
+	}
+
+	wg.Wait()
+	if firstErr != nil {
+		cleanup()
+		return nil, func() {}, firstErr
+	}
+
+	return cache, cleanup, nil
 }
 
 // CopyFileToZip copies a local file into a zip archive
