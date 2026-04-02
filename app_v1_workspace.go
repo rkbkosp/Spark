@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,8 @@ const (
 	defaultImageModelID = "doubao-seedream-4-5-251128"
 )
 
+var promptAssetRefPattern = regexp.MustCompile(`@([\p{L}\p{N}_-]+)`)
+
 type EntityRef struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -41,16 +44,17 @@ type EntityRef struct {
 }
 
 type AssetVersionResponse struct {
-	ID         uint      `json:"id"`
-	CatalogID  uint      `json:"catalog_id"`
-	VersionNo  int       `json:"version_no"`
-	ImagePath  string    `json:"image_path"`
-	SourceType string    `json:"source_type"`
-	ModelID    string    `json:"model_id"`
-	Prompt     string    `json:"prompt"`
-	Status     string    `json:"status"`
-	IsGood     bool      `json:"is_good"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID           uint      `json:"id"`
+	CatalogID    uint      `json:"catalog_id"`
+	VersionNo    int       `json:"version_no"`
+	ImagePath    string    `json:"image_path"`
+	AbsolutePath string    `json:"absolute_path"`
+	SourceType   string    `json:"source_type"`
+	ModelID      string    `json:"model_id"`
+	Prompt       string    `json:"prompt"`
+	Status       string    `json:"status"`
+	IsGood       bool      `json:"is_good"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type AssetCatalogResponse struct {
@@ -73,6 +77,7 @@ type ShotFrameVersionResponse struct {
 	FrameType    string    `json:"frame_type"`
 	VersionNo    int       `json:"version_no"`
 	ImagePath    string    `json:"image_path"`
+	AbsolutePath string    `json:"absolute_path"`
 	SourceType   string    `json:"source_type"`
 	ModelID      string    `json:"model_id"`
 	Prompt       string    `json:"prompt"`
@@ -91,6 +96,11 @@ type V1ShotData struct {
 	ShotSize          string                     `json:"shot_size"`
 	CameraMovement    string                     `json:"camera_movement"`
 	FrameContent      string                     `json:"frame_content"`
+	StartFramePrompt  string                     `json:"start_frame_prompt"`
+	EndFramePrompt    string                     `json:"end_frame_prompt"`
+	VideoPrompt       string                     `json:"video_prompt"`
+	NeedsEndFrame     bool                       `json:"needs_end_frame"`
+	NeedsTailChain    bool                       `json:"needs_tail_chain"`
 	Characters        []EntityRef                `json:"characters"`
 	Scenes            []EntityRef                `json:"scenes"`
 	Elements          []EntityRef                `json:"elements"`
@@ -148,6 +158,11 @@ type UpdateShotParams struct {
 	ShotSize          string      `json:"shot_size"`
 	CameraMovement    string      `json:"camera_movement"`
 	FrameContent      string      `json:"frame_content"`
+	StartFramePrompt  string      `json:"start_frame_prompt"`
+	EndFramePrompt    string      `json:"end_frame_prompt"`
+	VideoPrompt       string      `json:"video_prompt"`
+	NeedsEndFrame     bool        `json:"needs_end_frame"`
+	NeedsTailChain    bool        `json:"needs_tail_chain"`
 	Characters        []EntityRef `json:"characters"`
 	Scenes            []EntityRef `json:"scenes"`
 	Elements          []EntityRef `json:"elements"`
@@ -194,11 +209,29 @@ type UploadShotFrameParams struct {
 	FrameType    string `json:"frame_type"` // start/end
 }
 
+type ImportAssetImageParams struct {
+	CatalogID  uint   `json:"catalog_id"`
+	SourcePath string `json:"source_path"`
+	MakeActive bool   `json:"make_active"`
+}
+
+type ImportShotFrameParams struct {
+	StoryboardID uint   `json:"storyboard_id"`
+	FrameType    string `json:"frame_type"`
+	SourcePath   string `json:"source_path"`
+	MakeActive   bool   `json:"make_active"`
+}
+
 type llmDecomposeShot struct {
 	ShotNo            string      `json:"shot_no"`
 	ShotSize          string      `json:"shot_size"`
 	CameraMovement    string      `json:"camera_movement"`
 	FrameContent      string      `json:"frame_content"`
+	StartFramePrompt  string      `json:"start_frame_prompt"`
+	EndFramePrompt    string      `json:"end_frame_prompt"`
+	VideoPrompt       string      `json:"video_prompt"`
+	NeedsEndFrame     bool        `json:"needs_end_frame"`
+	NeedsTailChain    bool        `json:"needs_tail_chain"`
 	Characters        []EntityRef `json:"characters"`
 	Scenes            []EntityRef `json:"scenes"`
 	SpecialElements   []EntityRef `json:"special_elements"`
@@ -285,6 +318,11 @@ func (a *App) GetV1Workspace(projectID uint) (*V1WorkspaceData, error) {
 			ShotSize:          sb.ShotSize,
 			CameraMovement:    sb.CameraMovement,
 			FrameContent:      sb.FrameContent,
+			StartFramePrompt:  sb.StartFramePrompt,
+			EndFramePrompt:    sb.EndFramePrompt,
+			VideoPrompt:       sb.VideoPrompt,
+			NeedsEndFrame:     sb.NeedsEndFrame,
+			NeedsTailChain:    sb.NeedsTailChain,
 			Characters:        parseEntityRefs(sb.CharactersJSON),
 			Scenes:            parseEntityRefs(sb.ScenesJSON),
 			Elements:          parseEntityRefs(sb.ElementsJSON),
@@ -534,6 +572,19 @@ func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1W
 		sceneJSON, _ := refsToJSON(sceneRefs)
 		elementJSON, _ := refsToJSON(elementRefs)
 		styleJSON, _ := refsToJSON(styleRefs)
+		defaultFramePrompt := composeFramePrompt(strings.TrimSpace(shot.FrameContent), charRefs, sceneRefs, elementRefs, styleRefs)
+		startFramePrompt := strings.TrimSpace(shot.StartFramePrompt)
+		if startFramePrompt == "" {
+			startFramePrompt = defaultFramePrompt
+		}
+		endFramePrompt := strings.TrimSpace(shot.EndFramePrompt)
+		if shot.NeedsEndFrame && endFramePrompt == "" {
+			endFramePrompt = defaultFramePrompt
+		}
+		videoPrompt := strings.TrimSpace(shot.VideoPrompt)
+		if videoPrompt == "" {
+			videoPrompt = composeShotPrompt(strings.TrimSpace(shot.FrameContent), charRefs, sceneRefs, elementRefs, styleRefs, strings.TrimSpace(shot.SoundDesign))
+		}
 
 		sb := models.Storyboard{
 			ProjectID:         params.ProjectID,
@@ -546,6 +597,11 @@ func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1W
 			ScenesJSON:        sceneJSON,
 			ElementsJSON:      elementJSON,
 			StylesJSON:        styleJSON,
+			StartFramePrompt:  startFramePrompt,
+			EndFramePrompt:    endFramePrompt,
+			VideoPrompt:       videoPrompt,
+			NeedsEndFrame:     shot.NeedsEndFrame,
+			NeedsTailChain:    shot.NeedsTailChain,
 			SoundDesign:       strings.TrimSpace(shot.SoundDesign),
 			EstimatedDuration: normalizeDuration(shot.EstimatedDuration),
 			DurationFine:      0,
@@ -574,14 +630,14 @@ func (a *App) DecomposeStoryboardWithLLM(params DecomposeStoryboardParams) (*V1W
 			return nil, err
 		}
 
-		initialPrompt := composeShotPrompt(sb.FrameContent, charRefs, sceneRefs, elementRefs, styleRefs, sb.SoundDesign)
 		take := models.Take{
 			StoryboardID:   sb.ID,
-			Prompt:         initialPrompt,
+			Prompt:         sb.VideoPrompt,
 			ModelID:        defaultModelID,
 			Ratio:          project.AspectRatio,
 			Duration:       sb.EstimatedDuration,
 			GenerateAudio:  false,
+			ChainFromPrev:  sb.NeedsTailChain,
 			ServiceTier:    "standard",
 			GenerationMode: "standard",
 			Status:         "Draft",
@@ -664,9 +720,15 @@ func (a *App) CreateV1Shot(params CreateV1ShotParams) (uint, error) {
 	}
 
 	now := time.Now()
+	defaultFramePrompt := composeFramePrompt("", nil, nil, nil, nil)
 	sb := models.Storyboard{
 		ProjectID:         params.ProjectID,
 		ShotOrder:         insertOrder,
+		StartFramePrompt:  defaultFramePrompt,
+		EndFramePrompt:    defaultFramePrompt,
+		VideoPrompt:       composeShotPrompt("", nil, nil, nil, nil, ""),
+		NeedsEndFrame:     true,
+		NeedsTailChain:    false,
 		EstimatedDuration: 5,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -676,10 +738,9 @@ func (a *App) CreateV1Shot(params CreateV1ShotParams) (uint, error) {
 		return 0, err
 	}
 
-	initialPrompt := composeShotPrompt(sb.FrameContent, nil, nil, nil, nil, sb.SoundDesign)
 	take := models.Take{
 		StoryboardID:   sb.ID,
-		Prompt:         initialPrompt,
+		Prompt:         chooseStoryboardVideoPrompt(sb),
 		ModelID:        defaultModelID,
 		Ratio:          ratio,
 		Duration:       normalizeDuration(sb.EstimatedDuration),
@@ -735,6 +796,11 @@ func (a *App) UpdateShotMetadata(params UpdateShotParams) error {
 	sb.ScenesJSON = sceneJSON
 	sb.ElementsJSON = elementJSON
 	sb.StylesJSON = styleJSON
+	sb.StartFramePrompt = strings.TrimSpace(params.StartFramePrompt)
+	sb.EndFramePrompt = strings.TrimSpace(params.EndFramePrompt)
+	sb.VideoPrompt = strings.TrimSpace(params.VideoPrompt)
+	sb.NeedsEndFrame = params.NeedsEndFrame
+	sb.NeedsTailChain = params.NeedsTailChain
 	sb.SoundDesign = strings.TrimSpace(params.SoundDesign)
 	sb.EstimatedDuration = normalizeDuration(params.EstimatedDuration)
 	sb.DurationFine = params.DurationFine
@@ -920,6 +986,24 @@ func (a *App) SplitShot(params SplitShotParams) (uint, error) {
 	}
 
 	sb.FrameContent = firstContent
+	sb.StartFramePrompt = composeFramePrompt(
+		sb.FrameContent,
+		parseEntityRefs(sb.CharactersJSON),
+		parseEntityRefs(sb.ScenesJSON),
+		parseEntityRefs(sb.ElementsJSON),
+		parseEntityRefs(sb.StylesJSON),
+	)
+	if sb.NeedsEndFrame {
+		sb.EndFramePrompt = sb.StartFramePrompt
+	}
+	sb.VideoPrompt = composeShotPrompt(
+		sb.FrameContent,
+		parseEntityRefs(sb.CharactersJSON),
+		parseEntityRefs(sb.ScenesJSON),
+		parseEntityRefs(sb.ElementsJSON),
+		parseEntityRefs(sb.StylesJSON),
+		sb.SoundDesign,
+	)
 	sb.UpdatedAt = time.Now()
 	if err := tx.Save(&sb).Error; err != nil {
 		tx.Rollback()
@@ -937,6 +1021,11 @@ func (a *App) SplitShot(params SplitShotParams) (uint, error) {
 		ScenesJSON:        sb.ScenesJSON,
 		ElementsJSON:      sb.ElementsJSON,
 		StylesJSON:        sb.StylesJSON,
+		StartFramePrompt:  composeFramePrompt(secondContent, parseEntityRefs(sb.CharactersJSON), parseEntityRefs(sb.ScenesJSON), parseEntityRefs(sb.ElementsJSON), parseEntityRefs(sb.StylesJSON)),
+		EndFramePrompt:    composeFramePrompt(secondContent, parseEntityRefs(sb.CharactersJSON), parseEntityRefs(sb.ScenesJSON), parseEntityRefs(sb.ElementsJSON), parseEntityRefs(sb.StylesJSON)),
+		VideoPrompt:       composeShotPrompt(secondContent, parseEntityRefs(sb.CharactersJSON), parseEntityRefs(sb.ScenesJSON), parseEntityRefs(sb.ElementsJSON), parseEntityRefs(sb.StylesJSON), sb.SoundDesign),
+		NeedsEndFrame:     sb.NeedsEndFrame,
+		NeedsTailChain:    true,
 		SoundDesign:       sb.SoundDesign,
 		EstimatedDuration: sb.EstimatedDuration,
 		DurationFine:      sb.DurationFine,
@@ -977,14 +1066,8 @@ func (a *App) SplitShot(params SplitShotParams) (uint, error) {
 	baseTake.DownloadStatus = ""
 	baseTake.TokenUsage = 0
 	baseTake.IsGood = false
-	baseTake.Prompt = composeShotPrompt(
-		newSB.FrameContent,
-		parseEntityRefs(newSB.CharactersJSON),
-		parseEntityRefs(newSB.ScenesJSON),
-		parseEntityRefs(newSB.ElementsJSON),
-		parseEntityRefs(newSB.StylesJSON),
-		newSB.SoundDesign,
-	)
+	baseTake.ChainFromPrev = newSB.NeedsTailChain
+	baseTake.Prompt = chooseStoryboardVideoPrompt(newSB)
 	baseTake.CreatedAt = time.Now()
 	if err := tx.Create(&baseTake).Error; err != nil {
 		tx.Rollback()
@@ -1033,7 +1116,7 @@ func (a *App) GenerateAssetImage(params GenerateAssetImageParams) (*AssetVersion
 		modelID = defaultImageModelID
 	}
 
-	imagePath, err := a.generateImageToLocal(modelID, prompt, params.InputImages)
+	imagePath, err := a.generateImageToLocal(catalog.ProjectID, modelID, prompt, params.InputImages)
 	if err != nil {
 		return nil, err
 	}
@@ -1057,17 +1140,29 @@ func (a *App) GenerateAssetImage(params GenerateAssetImageParams) (*AssetVersion
 }
 
 func (a *App) UploadAssetImage(catalogID uint) (*AssetVersionResponse, error) {
-	var catalog models.AssetCatalog
-	if err := models.DB.First(&catalog, catalogID).Error; err != nil {
-		return nil, fmt.Errorf("asset catalog not found")
-	}
-
 	path, err := a.SelectImageFile()
 	if err != nil {
 		return nil, err
 	}
 	if path == "" {
 		return nil, nil
+	}
+	return a.ImportAssetImageFromPath(ImportAssetImageParams{
+		CatalogID:  catalogID,
+		SourcePath: path,
+		MakeActive: false,
+	})
+}
+
+func (a *App) ImportAssetImageFromPath(params ImportAssetImageParams) (*AssetVersionResponse, error) {
+	var catalog models.AssetCatalog
+	if err := models.DB.First(&catalog, params.CatalogID).Error; err != nil {
+		return nil, fmt.Errorf("asset catalog not found")
+	}
+
+	path, err := a.copyImageToUploads(strings.TrimSpace(params.SourcePath))
+	if err != nil {
+		return nil, err
 	}
 
 	versionNo := nextAssetVersionNo(catalog.ID)
@@ -1081,7 +1176,22 @@ func (a *App) UploadAssetImage(catalogID uint) (*AssetVersionResponse, error) {
 		Status:     "Succeeded",
 		CreatedAt:  time.Now(),
 	}
-	if err := models.DB.Create(&version).Error; err != nil {
+	tx := models.DB.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	if params.MakeActive {
+		if err := tx.Model(&models.AssetVersion{}).Where("catalog_id = ?", catalog.ID).Update("is_good", false).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		version.IsGood = true
+	}
+	if err := tx.Create(&version).Error; err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
 	resp := toAssetVersionResponse(version)
@@ -1132,7 +1242,7 @@ func (a *App) GenerateShotFrame(params GenerateShotFrameParams) (*ShotFrameVersi
 
 	prompt := strings.TrimSpace(params.Prompt)
 	if prompt == "" {
-		prompt = strings.TrimSpace(sb.FrameContent)
+		prompt = chooseStoryboardFramePrompt(sb, frameType)
 	}
 	if prompt == "" {
 		return nil, fmt.Errorf("frame prompt is empty")
@@ -1142,7 +1252,7 @@ func (a *App) GenerateShotFrame(params GenerateShotFrameParams) (*ShotFrameVersi
 		modelID = defaultImageModelID
 	}
 
-	imagePath, err := a.generateImageToLocal(modelID, prompt, params.InputImages)
+	imagePath, err := a.generateImageToLocal(sb.ProjectID, modelID, prompt, params.InputImages)
 	if err != nil {
 		return nil, err
 	}
@@ -1167,6 +1277,22 @@ func (a *App) GenerateShotFrame(params GenerateShotFrameParams) (*ShotFrameVersi
 }
 
 func (a *App) UploadShotFrame(params UploadShotFrameParams) (*ShotFrameVersionResponse, error) {
+	path, err := a.SelectImageFile()
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, nil
+	}
+	return a.ImportShotFrameFromPath(ImportShotFrameParams{
+		StoryboardID: params.StoryboardID,
+		FrameType:    params.FrameType,
+		SourcePath:   path,
+		MakeActive:   false,
+	})
+}
+
+func (a *App) ImportShotFrameFromPath(params ImportShotFrameParams) (*ShotFrameVersionResponse, error) {
 	frameType := normalizeFrameType(params.FrameType)
 	if frameType == "" {
 		return nil, fmt.Errorf("frame_type must be start or end")
@@ -1176,12 +1302,9 @@ func (a *App) UploadShotFrame(params UploadShotFrameParams) (*ShotFrameVersionRe
 		return nil, fmt.Errorf("shot not found")
 	}
 
-	path, err := a.SelectImageFile()
+	path, err := a.copyImageToUploads(strings.TrimSpace(params.SourcePath))
 	if err != nil {
 		return nil, err
-	}
-	if path == "" {
-		return nil, nil
 	}
 
 	versionNo := nextShotFrameVersionNo(sb.ID, frameType)
@@ -1196,7 +1319,24 @@ func (a *App) UploadShotFrame(params UploadShotFrameParams) (*ShotFrameVersionRe
 		Status:       "Succeeded",
 		CreatedAt:    time.Now(),
 	}
-	if err := models.DB.Create(&frame).Error; err != nil {
+	tx := models.DB.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	if params.MakeActive {
+		if err := tx.Model(&models.ShotFrameVersion{}).
+			Where("storyboard_id = ? AND frame_type = ?", sb.ID, frameType).
+			Update("is_good", false).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		frame.IsGood = true
+	}
+	if err := tx.Create(&frame).Error; err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
 	resp := toShotFrameVersionResponse(frame)
@@ -1259,58 +1399,98 @@ func getActiveShotFramePath(storyboardID uint, frameType string) string {
 	return active.ImagePath
 }
 
-func composeTakePromptWithAssetRefs(sb models.Storyboard, basePrompt string) string {
+func composeTakePromptWithAssetRefs(sb models.Storyboard, basePrompt string) (string, error) {
 	base := strings.TrimSpace(basePrompt)
-	projectID := sb.ProjectID
+	if base == "" {
+		base = chooseStoryboardVideoPrompt(sb)
+	}
+	return resolvePromptAssetRefs(sb.ProjectID, base)
+}
 
-	charRefs := parseEntityRefs(sb.CharactersJSON)
-	sceneRefs := parseEntityRefs(sb.ScenesJSON)
-	elementRefs := parseEntityRefs(sb.ElementsJSON)
-	styleRefs := parseEntityRefs(sb.StylesJSON)
+func resolvePromptAssetRefs(projectID uint, prompt string) (string, error) {
+	resolved, _, err := resolvePromptAssetRefsForImageGeneration(projectID, prompt)
+	return resolved, err
+}
+
+func resolvePromptAssetRefsForImageGeneration(projectID uint, prompt string) (string, []interface{}, error) {
+	base := strings.TrimSpace(prompt)
+	if base == "" {
+		return "", nil, nil
+	}
 
 	catalogs := loadCatalogMap(projectID)
-	var sections []string
-	appendSection := func(title string, refs []EntityRef, assetType string) {
-		lines := make([]string, 0, len(refs))
-		for _, ref := range refs {
-			key := assetType + ":" + ref.ID
-			catalog, ok := catalogs[key]
-			name := ref.Name
-			prompt := ref.Prompt
-			if ok {
-				if catalog.Name != "" {
-					name = catalog.Name
-				}
-				if catalog.Prompt != "" {
-					prompt = catalog.Prompt
-				}
-				if active := chooseActiveCatalogVersionModel(catalog.Versions); active != nil && active.ImagePath != "" {
-					prompt = strings.TrimSpace(prompt + "（参考图: /" + active.ImagePath + "）")
-				}
-			}
-			if name == "" && prompt == "" {
-				continue
-			}
-			if prompt == "" {
-				lines = append(lines, "- "+name)
-			} else {
-				lines = append(lines, fmt.Sprintf("- %s: %s", name, prompt))
-			}
+	byCode := make(map[string]models.AssetCatalog, len(catalogs))
+	byName := make(map[string]models.AssetCatalog, len(catalogs))
+	for _, catalog := range catalogs {
+		code := normalizeCatalogLookupKey(catalog.AssetCode)
+		if code != "" {
+			byCode[code] = catalog
 		}
-		if len(lines) > 0 {
-			sections = append(sections, title+"\n"+strings.Join(lines, "\n"))
+		name := normalizeCatalogLookupKey(catalog.Name)
+		if name != "" {
+			byName[name] = catalog
 		}
 	}
 
-	appendSection("角色参考", charRefs, "character")
-	appendSection("场景参考", sceneRefs, "scene")
-	appendSection("特殊元素参考", elementRefs, "element")
-	appendSection("风格参考", styleRefs, "style")
+	var unresolved []string
+	seenTokens := map[string]bool{}
+	seenImages := map[string]bool{}
+	imageInputs := make([]interface{}, 0)
 
-	if len(sections) == 0 {
-		return base
+	replaced := promptAssetRefPattern.ReplaceAllStringFunc(base, func(match string) string {
+		token := strings.TrimPrefix(match, "@")
+		catalog, ok := findCatalogForPromptToken(byCode, byName, token)
+		if !ok {
+			if !seenTokens[token] {
+				unresolved = append(unresolved, token)
+				seenTokens[token] = true
+			}
+			return match
+		}
+
+		displayName := strings.TrimSpace(catalog.Name)
+		if displayName == "" {
+			displayName = strings.TrimSpace(catalog.AssetCode)
+		}
+		if displayName == "" {
+			displayName = token
+		}
+
+		if active := chooseActiveCatalogVersionModel(catalog.Versions); active != nil && strings.TrimSpace(active.ImagePath) != "" {
+			imageKey := strings.TrimSpace(active.ImagePath)
+			if !seenImages[imageKey] {
+				if payload, err := imagePathToModelInput(active.ImagePath); err == nil {
+					imageInputs = append(imageInputs, payload)
+					seenImages[imageKey] = true
+				}
+			}
+		}
+		return displayName
+	})
+
+	if len(unresolved) > 0 {
+		return "", nil, fmt.Errorf("未找到这些 @ 引用资产：%s", strings.Join(unresolved, "、"))
 	}
-	return strings.TrimSpace(base + "\n\n" + strings.Join(sections, "\n\n"))
+
+	return strings.TrimSpace(replaced), imageInputs, nil
+}
+
+func normalizeCatalogLookupKey(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
+func findCatalogForPromptToken(byCode map[string]models.AssetCatalog, byName map[string]models.AssetCatalog, token string) (models.AssetCatalog, bool) {
+	key := normalizeCatalogLookupKey(token)
+	if key == "" {
+		return models.AssetCatalog{}, false
+	}
+	if catalog, ok := byCode[key]; ok {
+		return catalog, true
+	}
+	if catalog, ok := byName[key]; ok {
+		return catalog, true
+	}
+	return models.AssetCatalog{}, false
 }
 
 func getChainedFirstFramePath(storyboardID uint) string {
@@ -1443,8 +1623,9 @@ func mergeRefs(a, b []EntityRef) []EntityRef {
 }
 
 func composeShotPrompt(frameContent string, chars, scenes, elements, styles []EntityRef, sound string) string {
-	lines := []string{
-		"画面内容: " + strings.TrimSpace(frameContent),
+	lines := []string{}
+	if strings.TrimSpace(frameContent) != "" {
+		lines = append(lines, "画面内容: "+strings.TrimSpace(frameContent))
 	}
 	appendRefs := func(name string, refs []EntityRef) {
 		if len(refs) == 0 {
@@ -1471,6 +1652,70 @@ func composeShotPrompt(frameContent string, chars, scenes, elements, styles []En
 		lines = append(lines, "声音设计: "+strings.TrimSpace(sound))
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+func composeFramePrompt(frameContent string, chars, scenes, elements, styles []EntityRef) string {
+	lines := []string{}
+	if strings.TrimSpace(frameContent) != "" {
+		lines = append(lines, "画面内容: "+strings.TrimSpace(frameContent))
+	}
+	appendRefs := func(name string, refs []EntityRef) {
+		if len(refs) == 0 {
+			return
+		}
+		parts := make([]string, 0, len(refs))
+		for _, r := range refs {
+			text := strings.TrimSpace(r.Name)
+			if text == "" {
+				text = r.ID
+			}
+			if strings.TrimSpace(r.Prompt) != "" {
+				text = text + "（" + strings.TrimSpace(r.Prompt) + "）"
+			}
+			parts = append(parts, text)
+		}
+		lines = append(lines, name+": "+strings.Join(parts, "，"))
+	}
+	appendRefs("角色", chars)
+	appendRefs("场景", scenes)
+	appendRefs("元素", elements)
+	appendRefs("风格", styles)
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+func chooseStoryboardFramePrompt(sb models.Storyboard, frameType string) string {
+	frameType = normalizeFrameType(frameType)
+	switch frameType {
+	case "start":
+		if strings.TrimSpace(sb.StartFramePrompt) != "" {
+			return strings.TrimSpace(sb.StartFramePrompt)
+		}
+	case "end":
+		if strings.TrimSpace(sb.EndFramePrompt) != "" {
+			return strings.TrimSpace(sb.EndFramePrompt)
+		}
+	}
+	return strings.TrimSpace(composeFramePrompt(
+		sb.FrameContent,
+		parseEntityRefs(sb.CharactersJSON),
+		parseEntityRefs(sb.ScenesJSON),
+		parseEntityRefs(sb.ElementsJSON),
+		parseEntityRefs(sb.StylesJSON),
+	))
+}
+
+func chooseStoryboardVideoPrompt(sb models.Storyboard) string {
+	if strings.TrimSpace(sb.VideoPrompt) != "" {
+		return strings.TrimSpace(sb.VideoPrompt)
+	}
+	return strings.TrimSpace(composeShotPrompt(
+		sb.FrameContent,
+		parseEntityRefs(sb.CharactersJSON),
+		parseEntityRefs(sb.ScenesJSON),
+		parseEntityRefs(sb.ElementsJSON),
+		parseEntityRefs(sb.StylesJSON),
+		sb.SoundDesign,
+	))
 }
 
 func syncCatalogRefsTx(tx *gorm.DB, projectID uint, storyboardID uint, assetType string, refs []EntityRef) error {
@@ -1569,16 +1814,17 @@ func chooseActiveFrame(versions []ShotFrameVersionResponse) *ShotFrameVersionRes
 
 func toAssetVersionResponse(v models.AssetVersion) AssetVersionResponse {
 	return AssetVersionResponse{
-		ID:         v.ID,
-		CatalogID:  v.CatalogID,
-		VersionNo:  v.VersionNo,
-		ImagePath:  v.ImagePath,
-		SourceType: v.SourceType,
-		ModelID:    v.ModelID,
-		Prompt:     v.Prompt,
-		Status:     v.Status,
-		IsGood:     v.IsGood,
-		CreatedAt:  v.CreatedAt,
+		ID:           v.ID,
+		CatalogID:    v.CatalogID,
+		VersionNo:    v.VersionNo,
+		ImagePath:    v.ImagePath,
+		AbsolutePath: config.ToAbsolutePath(v.ImagePath),
+		SourceType:   v.SourceType,
+		ModelID:      v.ModelID,
+		Prompt:       v.Prompt,
+		Status:       v.Status,
+		IsGood:       v.IsGood,
+		CreatedAt:    v.CreatedAt,
 	}
 }
 
@@ -1589,6 +1835,7 @@ func toShotFrameVersionResponse(v models.ShotFrameVersion) ShotFrameVersionRespo
 		FrameType:    v.FrameType,
 		VersionNo:    v.VersionNo,
 		ImagePath:    v.ImagePath,
+		AbsolutePath: config.ToAbsolutePath(v.ImagePath),
 		SourceType:   v.SourceType,
 		ModelID:      v.ModelID,
 		Prompt:       v.Prompt,
@@ -1781,28 +2028,23 @@ func nextShotFrameVersionNo(storyboardID uint, frameType string) int {
 	return maxNo + 1
 }
 
-func (a *App) generateImageToLocal(modelID string, prompt string, inputImages []string) (string, error) {
+func (a *App) generateImageToLocal(projectID uint, modelID string, prompt string, inputImages []string) (string, error) {
 	if err := a.requireImageAPIKey(); err != nil {
 		return "", err
 	}
 
-	var imageField interface{}
-	trimmed := make([]string, 0, len(inputImages))
-	for _, img := range inputImages {
-		v := strings.TrimSpace(img)
-		if v != "" {
-			trimmed = append(trimmed, v)
-		}
+	finalPrompt, autoImages, err := resolvePromptAssetRefsForImageGeneration(projectID, prompt)
+	if err != nil {
+		return "", err
 	}
-	if len(trimmed) == 1 {
-		imageField = trimmed[0]
-	} else if len(trimmed) > 1 {
-		imageField = trimmed
+	imageField, err := normalizeImageInputField(inputImages, autoImages)
+	if err != nil {
+		return "", err
 	}
 
 	req := model.GenerateImagesRequest{
 		Model:          modelID,
-		Prompt:         prompt,
+		Prompt:         finalPrompt,
 		Image:          imageField,
 		Size:           volcengine.String("2K"),
 		ResponseFormat: volcengine.String(model.GenerateImagesResponseFormatURL),
@@ -1825,13 +2067,55 @@ func (a *App) generateImageToLocal(modelID string, prompt string, inputImages []
 	return local, nil
 }
 
+func normalizeImageInputField(inputImages []string, autoImages []interface{}) (interface{}, error) {
+	items := make([]interface{}, 0, len(inputImages)+len(autoImages))
+	for _, img := range inputImages {
+		value, err := normalizeSingleImageInput(img)
+		if err != nil {
+			return nil, err
+		}
+		if value != nil {
+			items = append(items, value)
+		}
+	}
+	items = append(items, autoImages...)
+	switch len(items) {
+	case 0:
+		return nil, nil
+	case 1:
+		if asString, ok := items[0].(string); ok {
+			return asString, nil
+		}
+		return items, nil
+	default:
+		return items, nil
+	}
+}
+
+func normalizeSingleImageInput(raw string) (interface{}, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "data:") {
+		return trimmed, nil
+	}
+	absPath := config.ToAbsolutePath(trimmed)
+	if _, err := os.Stat(absPath); err == nil {
+		return imagePathToModelInput(trimmed)
+	}
+	return trimmed, nil
+}
+
 func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL string, modelID string, sourceText string) (*llmDecomposeResponse, error) {
 	systemPrompt := `你是影视分镜结构化助手。将输入文案严格拆解为分镜JSON，确保字段完整并可用于后续视频生产流水线。要求：
 1) 输出必须是JSON，且必须符合给定schema；
-2) 每个分镜必须包含镜号、景别、运镜、画面内容、角色、场景、特殊元素、风格、声音设计、预估时长；
-3) 角色/场景/元素/风格均需包含 id/name/prompt；
-4) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
-5) estimated_duration 仅允许 5 或 10。`
+2) 每个分镜必须包含镜号、景别、运镜、画面内容、首帧提示词、是否需要尾帧、尾帧提示词、是否接力上一镜尾帧、视频提示词、角色、场景、特殊元素、风格、声音设计、预估时长；
+3) 角色/场景/元素/风格均需包含 id/name/prompt，并且 id/name 要稳定、可复用；
+4) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
+5) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
+6) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
+7) estimated_duration 仅允许 5 或 10。`
 
 	schema := map[string]interface{}{
 		"type": "object",
@@ -1845,6 +2129,11 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 						"shot_size":          map[string]interface{}{"type": "string"},
 						"camera_movement":    map[string]interface{}{"type": "string"},
 						"frame_content":      map[string]interface{}{"type": "string"},
+						"start_frame_prompt": map[string]interface{}{"type": "string"},
+						"end_frame_prompt":   map[string]interface{}{"type": "string"},
+						"video_prompt":       map[string]interface{}{"type": "string"},
+						"needs_end_frame":    map[string]interface{}{"type": "boolean"},
+						"needs_tail_chain":   map[string]interface{}{"type": "boolean"},
 						"characters":         entityRefSchema(),
 						"scenes":             entityRefSchema(),
 						"special_elements":   entityRefSchema(),
@@ -1857,6 +2146,11 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 						"shot_size",
 						"camera_movement",
 						"frame_content",
+						"start_frame_prompt",
+						"end_frame_prompt",
+						"video_prompt",
+						"needs_end_frame",
+						"needs_tail_chain",
 						"characters",
 						"scenes",
 						"special_elements",

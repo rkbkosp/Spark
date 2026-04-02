@@ -53,6 +53,11 @@ type Storyboard struct {
 	ScenesJSON        string `gorm:"type:text" json:"scenes_json"`     // []EntityRef
 	ElementsJSON      string `gorm:"type:text" json:"elements_json"`   // []EntityRef
 	StylesJSON        string `gorm:"type:text" json:"styles_json"`     // []EntityRef
+	StartFramePrompt  string `gorm:"type:text" json:"start_frame_prompt"`
+	EndFramePrompt    string `gorm:"type:text" json:"end_frame_prompt"`
+	VideoPrompt       string `gorm:"type:text" json:"video_prompt"`
+	NeedsEndFrame     bool   `gorm:"default:false" json:"needs_end_frame"`
+	NeedsTailChain    bool   `gorm:"default:false" json:"needs_tail_chain"`
 	SoundDesign       string `gorm:"type:text" json:"sound_design"`
 	EstimatedDuration int    `gorm:"default:5" json:"estimated_duration"` // 5/10 for now
 	DurationFine      int    `gorm:"default:0" json:"duration_fine"`      // reserved for fine control

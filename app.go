@@ -20,6 +20,8 @@ import (
 	"seedance-client/services"
 
 	"github.com/google/uuid"
+	"github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
+	"github.com/volcengine/volcengine-go-sdk/volcengine"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"gorm.io/gorm"
 
@@ -973,7 +975,11 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 
 	finalPrompt := take.Prompt
 	if storyboard.ID > 0 {
-		finalPrompt = composeTakePromptWithAssetRefs(storyboard, take.Prompt)
+		resolvedPrompt, err := composeTakePromptWithAssetRefs(storyboard, take.Prompt)
+		if err != nil {
+			return nil, err
+		}
+		finalPrompt = resolvedPrompt
 	}
 
 	if strings.TrimSpace(take.ModelID) == "" {
@@ -1271,29 +1277,7 @@ func (a *App) SelectImageFile() (string, error) {
 	if result == "" {
 		return "", nil
 	}
-
-	ensureDir("uploads")
-	filename := uuid.New().String() + filepath.Ext(result)
-	dst := filepath.Join(config.UploadsDir(), filename)
-
-	srcFile, err := os.Open(result)
-	if err != nil {
-		return "", fmt.Errorf("读取源文件失败：%w", err)
-	}
-	defer srcFile.Close()
-
-	dstFile, err := os.Create(dst)
-	if err != nil {
-		return "", fmt.Errorf("创建目标文件失败：%w", err)
-	}
-	defer dstFile.Close()
-
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		return "", fmt.Errorf("复制文件失败：%w", err)
-	}
-
-	// Return relative path for DB storage
-	return config.ToRelativePath(dst), nil
+	return a.copyImageToUploads(result)
 }
 
 // CopyToUploads copies a local file to the uploads directory and returns the new path.
@@ -1355,6 +1339,36 @@ func encodeTakeFrameImage(path string, cache map[string]string) (string, error) 
 	return encoded, nil
 }
 
+func (a *App) copyImageToUploads(srcPath string) (string, error) {
+	ensureDir("uploads")
+	trimmed := strings.TrimSpace(srcPath)
+	if trimmed == "" {
+		return "", fmt.Errorf("图片路径不能为空")
+	}
+	candidate := trimmed
+	if _, err := os.Stat(candidate); err != nil {
+		candidate = config.ToAbsolutePath(trimmed)
+	}
+	srcFile, err := os.Open(candidate)
+	if err != nil {
+		return "", fmt.Errorf("读取源文件失败：%w", err)
+	}
+	defer srcFile.Close()
+
+	filename := uuid.New().String() + filepath.Ext(candidate)
+	dst := filepath.Join(config.UploadsDir(), filename)
+	dstFile, err := os.Create(dst)
+	if err != nil {
+		return "", fmt.Errorf("创建目标文件失败：%w", err)
+	}
+	defer dstFile.Close()
+
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		return "", fmt.Errorf("复制文件失败：%w", err)
+	}
+	return config.ToRelativePath(dst), nil
+}
+
 func imageToBase64(path string) (string, error) {
 	// Resolve relative path to absolute in data directory
 	absPath := config.ToAbsolutePath(path)
@@ -1387,6 +1401,22 @@ func imageToBase64(path string) (string, error) {
 		DataURL:         dataURL,
 	})
 	return dataURL, nil
+}
+
+func imagePathToModelInput(path string) (model.Image, error) {
+	dataURL, err := imageToBase64(path)
+	if err != nil {
+		return model.Image{}, err
+	}
+	commaIndex := strings.Index(dataURL, ",")
+	if commaIndex < 0 || commaIndex == len(dataURL)-1 {
+		return model.Image{}, fmt.Errorf("图片编码失败")
+	}
+	rawBase64 := dataURL[commaIndex+1:]
+	return model.Image{
+		B64Json: volcengine.String(rawBase64),
+		Size:    model.GenerateImagesSizeAdaptive,
+	}, nil
 }
 
 func buildImageDataURL(path string, raw []byte) (string, error) {

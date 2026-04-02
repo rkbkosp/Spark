@@ -389,6 +389,15 @@ export const useWorkspaceStore = defineStore('workspace', {
       await this.refreshWorkspace(true);
     },
 
+    async importAssetImageFromPath(catalogId, sourcePath, makeActive = true) {
+      await window.go.main.App.ImportAssetImageFromPath({
+        catalog_id: Number(catalogId),
+        source_path: sourcePath || '',
+        make_active: !!makeActive,
+      });
+      await this.refreshWorkspace(true);
+    },
+
     async generateAssetImage(catalogId, prompt, inputImages = []) {
       const catalog = this.catalogById[Number(catalogId)];
       const assetLabel = formatAssetLabel(catalog);
@@ -436,6 +445,16 @@ export const useWorkspaceStore = defineStore('workspace', {
       await window.go.main.App.UploadShotFrame({
         storyboard_id: Number(storyboardId),
         frame_type: frameType,
+      });
+      await this.refreshWorkspace(true);
+    },
+
+    async importShotFrameFromPath(storyboardId, frameType, sourcePath, makeActive = true) {
+      await window.go.main.App.ImportShotFrameFromPath({
+        storyboard_id: Number(storyboardId),
+        frame_type: frameType,
+        source_path: sourcePath || '',
+        make_active: !!makeActive,
       });
       await this.refreshWorkspace(true);
     },

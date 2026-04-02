@@ -71,6 +71,11 @@ func InitDB() {
 	// Initialize shot order/duration defaults for legacy rows
 	DB.Exec(`UPDATE storyboards SET shot_order = id WHERE shot_order IS NULL OR shot_order = 0`)
 	DB.Exec(`UPDATE storyboards SET estimated_duration = 5 WHERE estimated_duration IS NULL OR estimated_duration = 0`)
+	DB.Exec(`UPDATE storyboards SET start_frame_prompt = frame_content WHERE (start_frame_prompt IS NULL OR start_frame_prompt = '') AND frame_content IS NOT NULL AND frame_content != ''`)
+	DB.Exec(`UPDATE storyboards SET end_frame_prompt = frame_content WHERE (end_frame_prompt IS NULL OR end_frame_prompt = '') AND frame_content IS NOT NULL AND frame_content != ''`)
+	DB.Exec(`UPDATE storyboards SET video_prompt = frame_content WHERE (video_prompt IS NULL OR video_prompt = '') AND frame_content IS NOT NULL AND frame_content != ''`)
+	DB.Exec(`UPDATE storyboards SET needs_end_frame = 1 WHERE needs_end_frame IS NULL`)
+	DB.Exec(`UPDATE storyboards SET needs_tail_chain = 0 WHERE needs_tail_chain IS NULL`)
 	DB.Exec(`UPDATE takes SET generation_mode = 'standard' WHERE generation_mode IS NULL OR generation_mode = ''`)
 
 	ensureSQLiteIndexes()

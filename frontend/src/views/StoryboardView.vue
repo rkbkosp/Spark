@@ -53,6 +53,30 @@
               <n-select v-model:value="shotDraft.estimated_duration" :options="durationOptions" />
             </div>
             <n-input v-model:value="shotDraft.frame_content" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :placeholder="t('workbench.field.frame_content')" />
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
+              <n-checkbox v-model:checked="shotDraft.needs_end_frame">{{ t('workbench.field.needs_end_frame') }}</n-checkbox>
+              <n-checkbox v-model:checked="shotDraft.needs_tail_chain">{{ t('workbench.field.needs_tail_chain') }}</n-checkbox>
+            </div>
+            <n-input
+              v-model:value="shotDraft.start_frame_prompt"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 4 }"
+              :placeholder="t('workbench.field.start_frame_prompt')"
+            />
+            <n-input
+              v-model:value="shotDraft.end_frame_prompt"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 4 }"
+              :disabled="!shotDraft.needs_end_frame"
+              :placeholder="t('workbench.field.end_frame_prompt')"
+            />
+            <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
+            <n-input
+              v-model:value="shotDraft.video_prompt"
+              type="textarea"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              :placeholder="t('workbench.field.video_prompt')"
+            />
             <n-input v-model:value="shotDraft.sound_design" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.sound_design')" />
 
             <div v-for="key in refKeys" :key="key" class="panel-surface p-2">
@@ -130,38 +154,72 @@
                 class="border border-zinc-800 rounded p-2 space-y-2"
                 :class="largeAssetListEnabled ? 'render-occluded-card' : ''"
               >
-                <div class="text-xs text-zinc-500">{{ catalog.asset_code }}</div>
-                <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
-                <n-input v-model:value="getAssetDraft(catalog).prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.prompt')" />
-                <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
-                <div class="flex gap-2 flex-wrap">
-                  <n-button size="small" @click="handleSaveAsset(catalog.id)">{{ t('btn.save') }}</n-button>
-                  <n-button size="small" @click="handleUploadAsset(catalog.id)">{{ t('btn.upload') }}</n-button>
-                  <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('btn.generate') }}</n-button>
-                  <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('workbench.retry_draw') }}</n-button>
-                </div>
-                <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                  <span>{{ historySummary(catalog.versions?.length || 0, catalog.version_count || 0) }}</span>
-                  <n-button
-                    v-if="(catalog.version_count || 0) > 1"
-                    size="tiny"
-                    tertiary
-                    @click="toggleAssetVersions(catalog.id)"
-                  >
-                    {{ isAssetVersionsExpanded(catalog.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: catalog.version_count }) }}
-                  </n-button>
-                </div>
-                <div class="flex gap-1 flex-wrap">
-                  <n-tag
-                    v-for="version in getDisplayedAssetVersions(catalog)"
-                    :key="version.id"
-                    :type="version.is_good ? 'success' : 'default'"
-                    size="small"
-                    class="cursor-pointer"
-                    @click="handleToggleAssetGood(version.id)"
-                  >
-                    V{{ version.version_no }}{{ version.is_good ? '★' : '' }}
-                  </n-tag>
+                <div class="grid grid-cols-1 xl:grid-cols-[180px_minmax(0,1fr)] gap-3">
+                  <div class="space-y-2">
+                    <div class="text-xs text-zinc-500">{{ catalog.asset_code }}</div>
+                    <div
+                      class="rounded border border-dashed border-zinc-700 bg-zinc-950/50 p-2 min-h-[160px] flex items-center justify-center"
+                      :style="dropTargetStyle"
+                      data-drop-kind="asset"
+                      :data-catalog-id="catalog.id"
+                    >
+                      <img
+                        v-if="catalog.active?.image_path"
+                        :src="toMediaSrc(catalog.active.image_path)"
+                        :alt="catalog.name || catalog.asset_code"
+                        draggable="true"
+                        class="max-h-40 object-contain cursor-grab"
+                        @dragstart="handleMediaDragStart($event, catalog.active.absolute_path, catalog.active.image_path, catalog.name || catalog.asset_code || 'asset')"
+                      >
+                      <div v-else class="text-xs text-zinc-500 text-center">{{ t('workbench.drop_replace_hint') }}</div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                      <button
+                        v-for="version in getDisplayedAssetVersions(catalog)"
+                        :key="version.id"
+                        type="button"
+                        class="rounded border p-1 text-[11px]"
+                        :class="version.is_good ? 'border-emerald-500 bg-zinc-900' : 'border-zinc-700 bg-zinc-950/70'"
+                        :style="dropTargetStyle"
+                        data-drop-kind="asset"
+                        :data-catalog-id="catalog.id"
+                        @click="handleToggleAssetGood(version.id)"
+                      >
+                        <img
+                          v-if="version.image_path"
+                          :src="toMediaSrc(version.image_path)"
+                          :alt="`V${version.version_no}`"
+                          draggable="true"
+                          class="h-20 w-full object-contain mb-1 cursor-grab"
+                          @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${catalog.name || catalog.asset_code || 'asset'}-v${version.version_no}`)"
+                        >
+                        <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="space-y-2">
+                    <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
+                    <n-input v-model:value="getAssetDraft(catalog).prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.prompt')" />
+                    <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
+                    <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
+                    <div class="flex gap-2 flex-wrap">
+                      <n-button size="small" @click="handleSaveAsset(catalog.id)">{{ t('btn.save') }}</n-button>
+                      <n-button size="small" @click="handleUploadAsset(catalog.id)">{{ t('btn.upload') }}</n-button>
+                      <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('btn.generate') }}</n-button>
+                      <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('workbench.retry_draw') }}</n-button>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                      <span>{{ historySummary(catalog.versions?.length || 0, catalog.version_count || 0) }}</span>
+                      <n-button
+                        v-if="(catalog.version_count || 0) > 1"
+                        size="tiny"
+                        tertiary
+                        @click="toggleAssetVersions(catalog.id)"
+                      >
+                        {{ isAssetVersionsExpanded(catalog.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: catalog.version_count }) }}
+                      </n-button>
+                    </div>
+                  </div>
                 </div>
               </article>
             </div>
@@ -171,8 +229,34 @@
             <div v-for="shot in workspace.storyboards" :key="`frame-${shot.id}`" class="border border-zinc-800 rounded p-2 mb-3">
               <div class="text-xs text-zinc-400 mb-2">{{ shot.shot_no || t('shot.default_title', { id: shot.id }) }}</div>
               <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
-                <div v-for="frameType in ['start','end']" :key="`${shot.id}-${frameType}`" class="panel-surface p-2">
+                <div
+                  v-for="frameType in (shot.needs_end_frame !== false ? ['start', 'end'] : ['start'])"
+                  :key="`${shot.id}-${frameType}`"
+                  class="panel-surface p-2 space-y-2"
+                >
                   <div class="text-xs text-zinc-500 mb-2">{{ frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end') }}</div>
+                  <div
+                    class="rounded border border-dashed border-zinc-700 bg-zinc-950/50 p-2 min-h-[160px] flex items-center justify-center"
+                    :style="dropTargetStyle"
+                    data-drop-kind="frame"
+                    :data-storyboard-id="shot.id"
+                    :data-frame-type="frameType"
+                  >
+                    <img
+                      v-if="(frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path)"
+                      :src="toMediaSrc(frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path)"
+                      :alt="frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end')"
+                      draggable="true"
+                      class="max-h-40 object-contain cursor-grab"
+                      @dragstart="handleMediaDragStart(
+                        $event,
+                        frameType === 'start' ? shot.active_start_frame?.absolute_path : shot.active_end_frame?.absolute_path,
+                        frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path,
+                        `${shot.shot_no || shot.id}-${frameType}`,
+                      )"
+                    >
+                    <div v-else class="text-xs text-zinc-500 text-center">{{ t('workbench.drop_replace_hint') }}</div>
+                  </div>
                   <div class="flex items-center justify-between gap-2 mb-2 text-[11px] text-zinc-500">
                     <span>{{ historySummary(getFrameVersions(shot, frameType).length, getFrameVersionCount(shot, frameType)) }}</span>
                     <n-button
@@ -184,26 +268,39 @@
                       {{ isFrameVersionsExpanded(shot.id, frameType) ? t('workbench.history.collapse') : t('workbench.history.load', { count: getFrameVersionCount(shot, frameType) }) }}
                     </n-button>
                   </div>
-                  <div class="flex gap-1 flex-wrap mb-2">
-                    <n-tag
+                  <div class="grid grid-cols-3 gap-2">
+                    <button
                       v-for="version in getFrameVersions(shot, frameType)"
                       :key="version.id"
-                      :type="version.is_good ? 'success' : 'default'"
-                      size="small"
-                      class="cursor-pointer"
+                      type="button"
+                      class="rounded border p-1 text-[11px]"
+                      :class="version.is_good ? 'border-emerald-500 bg-zinc-900' : 'border-zinc-700 bg-zinc-950/70'"
+                      :style="dropTargetStyle"
+                      data-drop-kind="frame"
+                      :data-storyboard-id="shot.id"
+                      :data-frame-type="frameType"
                       @click="handleToggleFrameGood(version.id)"
                     >
-                      V{{ version.version_no }}{{ version.is_good ? '★' : '' }}
-                    </n-tag>
+                      <img
+                        v-if="version.image_path"
+                        :src="toMediaSrc(version.image_path)"
+                        :alt="`V${version.version_no}`"
+                        draggable="true"
+                        class="h-20 w-full object-contain mb-1 cursor-grab"
+                        @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${shot.shot_no || shot.id}-${frameType}-v${version.version_no}`)"
+                      >
+                      <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
+                    </button>
                   </div>
                   <n-input
-                    v-model:value="getFrameDraft(shot.id, frameType, shot.frame_content || '').prompt"
+                    v-model:value="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).prompt"
                     type="textarea"
                     :autosize="{ minRows: 2, maxRows: 3 }"
                     :placeholder="t('workbench.field.frame_prompt')"
                   />
+                  <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
                   <n-input
-                    v-model:value="getFrameDraft(shot.id, frameType, shot.frame_content || '').inputImages"
+                    v-model:value="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).inputImages"
                     class="mt-2"
                     type="textarea"
                     :autosize="{ minRows: 2, maxRows: 3 }"
@@ -311,8 +408,8 @@ import {
   NSelect,
   NTabPane,
   NTabs,
-  NTag,
 } from 'naive-ui';
+import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime.js';
 import MainLayout from '@/layouts/MainLayout.vue';
 import ShotCard from '@/components/Board/ShotCard.vue';
 import VirtualList from '@/components/Common/VirtualList.vue';
@@ -338,6 +435,11 @@ const shotDraft = reactive({
   shot_size: '',
   camera_movement: '',
   frame_content: '',
+  start_frame_prompt: '',
+  end_frame_prompt: '',
+  video_prompt: '',
+  needs_end_frame: true,
+  needs_tail_chain: false,
   sound_design: '',
   estimated_duration: 5,
   characters: [],
@@ -373,6 +475,7 @@ const frameDraftByKey = reactive({});
 const expandedTakeVersions = reactive({});
 const expandedAssetVersions = reactive({});
 const expandedFrameVersions = reactive({});
+const dropTargetStyle = Object.freeze({ '--wails-drop-target': 'drop' });
 
 const projectId = computed(() => Number(route.params.id || 0));
 const selectedShot = computed(() => workspace.selectedShot);
@@ -441,6 +544,79 @@ function parseMultilineList(value) {
     .split(/[\n,]/)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function toMediaSrc(path) {
+  const raw = String(path || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('data:') || raw.startsWith('file://')) {
+    return raw;
+  }
+  return raw.startsWith('/') ? raw : `/${raw}`;
+}
+
+function toFileUri(absolutePath) {
+  const raw = String(absolutePath || '').trim();
+  if (!raw) return '';
+  const normalized = raw.replace(/\\/g, '/');
+  const prefixed = normalized.startsWith('/') ? normalized : `/${normalized}`;
+  return `file://${encodeURI(prefixed)}`;
+}
+
+function isSupportedImagePath(path) {
+  return /\.(png|jpe?g|gif|webp)$/i.test(String(path || '').trim());
+}
+
+function getFramePromptFallback(shot, frameType) {
+  if (!shot) return '';
+  if (frameType === 'start') return shot.start_frame_prompt || shot.frame_content || '';
+  return shot.end_frame_prompt || shot.frame_content || '';
+}
+
+function handleMediaDragStart(event, absolutePath, relativePath, label = 'image') {
+  const transfer = event?.dataTransfer;
+  if (!transfer) return;
+  const src = toMediaSrc(relativePath);
+  const fileUri = toFileUri(absolutePath);
+  transfer.effectAllowed = 'copy';
+  if (src) {
+    const resolved = new URL(src, window.location.href).href;
+    transfer.setData('text/uri-list', fileUri || resolved);
+    transfer.setData('text/plain', fileUri || resolved);
+    transfer.setData('DownloadURL', `image/png:${label}:${resolved}`);
+  } else if (fileUri) {
+    transfer.setData('text/uri-list', fileUri);
+    transfer.setData('text/plain', fileUri);
+  }
+}
+
+async function handleResolvedFileDrop(x, y, paths) {
+  const firstImage = (paths || []).find((item) => isSupportedImagePath(item));
+  if (!firstImage) {
+    appMessage.error(t('msg.drop_image_required'));
+    return;
+  }
+  const target = document.elementFromPoint(x, y)?.closest('[data-drop-kind]');
+  if (!target) return;
+
+  try {
+    if (target.dataset.dropKind === 'asset') {
+      await workspace.importAssetImageFromPath(Number(target.dataset.catalogId || 0), firstImage, true);
+      appMessage.success(t('msg.drop_asset_replaced'));
+      return;
+    }
+    if (target.dataset.dropKind === 'frame') {
+      await workspace.importShotFrameFromPath(
+        Number(target.dataset.storyboardId || 0),
+        String(target.dataset.frameType || 'start'),
+        firstImage,
+        true,
+      );
+      appMessage.success(t('msg.drop_frame_replaced'));
+    }
+  } catch (err) {
+    appMessage.error(String(err?.message || err || t('msg.upload_failed')));
+  }
 }
 
 function getFrameVersions(shot, frameType) {
@@ -534,6 +710,11 @@ function initShotDraft(shot) {
   shotDraft.shot_size = shot.shot_size || '';
   shotDraft.camera_movement = shot.camera_movement || '';
   shotDraft.frame_content = shot.frame_content || '';
+  shotDraft.start_frame_prompt = shot.start_frame_prompt || shot.frame_content || '';
+  shotDraft.end_frame_prompt = shot.end_frame_prompt || shot.frame_content || '';
+  shotDraft.video_prompt = shot.video_prompt || '';
+  shotDraft.needs_end_frame = shot.needs_end_frame !== false;
+  shotDraft.needs_tail_chain = !!shot.needs_tail_chain;
   shotDraft.sound_design = shot.sound_design || '';
   shotDraft.estimated_duration = Number(shot.estimated_duration || 5);
   shotDraft.characters = cloneRefRows(shot.characters);
@@ -612,6 +793,11 @@ async function handleSaveShot() {
       shot_size: shotDraft.shot_size,
       camera_movement: shotDraft.camera_movement,
       frame_content: shotDraft.frame_content,
+      start_frame_prompt: shotDraft.start_frame_prompt,
+      end_frame_prompt: shotDraft.end_frame_prompt,
+      video_prompt: shotDraft.video_prompt,
+      needs_end_frame: !!shotDraft.needs_end_frame,
+      needs_tail_chain: !!shotDraft.needs_tail_chain,
       sound_design: shotDraft.sound_design,
       estimated_duration: Number(shotDraft.estimated_duration || 5),
       duration_fine: 0,
@@ -768,7 +954,7 @@ async function handleSaveTake() {
       executionExpiresAfter: takeDraft.serviceTier === 'flex' ? Math.max(60, Number(takeDraft.executionExpiresAfter || 86400)) : 0,
       chainFromPrev: takeDraft.chainFromPrev,
       firstFramePath: takeDraft.chainFromPrev ? '' : (selectedShot.value.active_start_frame?.image_path || ''),
-      lastFramePath: selectedShot.value.active_end_frame?.image_path || '',
+      lastFramePath: selectedShot.value.needs_end_frame !== false ? (selectedShot.value.active_end_frame?.image_path || '') : '',
     });
     appMessage.success(t('msg.take_saved'));
   } catch (err) {
@@ -829,8 +1015,8 @@ watch(
   () => workspace.storyboards,
   (shots) => {
     (shots || []).forEach((shot) => {
-      ensureFrameDraft(shot.id, 'start', shot.frame_content || '');
-      ensureFrameDraft(shot.id, 'end', shot.frame_content || '');
+      ensureFrameDraft(shot.id, 'start', getFramePromptFallback(shot, 'start'));
+      ensureFrameDraft(shot.id, 'end', getFramePromptFallback(shot, 'end'));
     });
   },
   { immediate: true },
@@ -859,10 +1045,22 @@ onMounted(() => {
   appSettings.loadSettings().catch((err) => {
     console.error('[settings] load failed', err);
   });
+  try {
+    OnFileDrop((x, y, paths) => {
+      void handleResolvedFileDrop(x, y, paths);
+    }, true);
+  } catch (err) {
+    console.error('[drop] bind failed', err);
+  }
   if (!isV2.value) workspace.startPolling();
 });
 
 onUnmounted(() => {
   workspace.stopPolling();
+  try {
+    OnFileDropOff();
+  } catch (err) {
+    console.error('[drop] unbind failed', err);
+  }
 });
 </script>
