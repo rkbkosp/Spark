@@ -1,4 +1,5 @@
 import { t } from '@/i18n.js';
+import { alertAction, openSettingsPanel } from '@/confirm.js';
 
 export function formatError(err) {
     if (err == null) return t('error.unknown');
@@ -76,16 +77,17 @@ export function reportError(prefix, err, options = {}) {
     const msg = withPrefix(prefix, err);
     const hint = buildHints(raw);
     const finalMsg = hint ? `${msg}\n\n${hint}` : msg;
-    alert(finalMsg);
+    alertAction({
+        title: prefix || t('error.unknown'),
+        content: finalMsg,
+        positiveText: t('btn.ok'),
+        type: 'error',
+    });
 
     const code = extractErrorCode(raw);
     const shouldOpenSettings = options.openSettingsOnAPIKey !== false && (code === 'E_APIKEY_MISSING' || raw.includes('未配置 API Key'));
     if (shouldOpenSettings) {
-        const dialog = document.getElementById('settings-dialog');
-        if (dialog && typeof dialog.showModal === 'function') {
-            dialog.showModal();
-            setTimeout(() => document.getElementById('apikey-input')?.focus(), 50);
-        }
+        openSettingsPanel();
     }
 }
 

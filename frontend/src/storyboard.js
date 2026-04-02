@@ -1,5 +1,6 @@
 import { applyLanguage } from './i18n.js';
 import { formatError, reportError, reportErrorOnce } from './errors.js';
+import { alertAction, confirmAction, openSettingsPanel, promptAction } from './confirm.js';
 
 const PANELS = {
     breakdown: 'breakdown',
@@ -40,11 +41,7 @@ async function ensureHasGlobalAPIKey() {
     }
 
     reportError('未配置 API Key', '[E_APIKEY_MISSING] 未配置 API Key：请点击右上角【设置】填写 API Key 后再重试。');
-    const dialog = document.getElementById('settings-dialog');
-    if (dialog && typeof dialog.showModal === 'function') {
-        dialog.showModal();
-        setTimeout(() => document.getElementById('apikey-input')?.focus(), 50);
-    }
+    openSettingsPanel();
     return false;
 }
 
@@ -900,7 +897,10 @@ function attachBreakdownEvents() {
     rootContainer.querySelector('[data-run-decompose]')?.addEventListener('click', async () => {
         const sourceText = (state.decomposeText || '').trim();
         if (!sourceText) {
-            alert('请先输入分镜文案或导入文件');
+            await alertAction({
+                title: '提示',
+                content: '请先输入分镜文案或导入文件',
+            });
             return;
         }
 
@@ -909,12 +909,18 @@ function attachBreakdownEvents() {
             if (!ok) return;
         } else if ((state.llmProvider || '') === 'ark_custom' || (state.llmProvider || '') === 'openai_compatible') {
             if (!(state.llmApiKey || '').trim()) {
-                alert('请先填写“API Key（仅用于本次分镜拆解）”');
+                await alertAction({
+                    title: '提示',
+                    content: '请先填写“API Key（仅用于本次分镜拆解）”',
+                });
                 document.getElementById('llm-api-key-input')?.focus();
                 return;
             }
             if ((state.llmProvider || '') === 'openai_compatible' && !(state.llmBaseURL || '').trim()) {
-                alert('OpenAI Compatible 模式需要填写 Base URL');
+                await alertAction({
+                    title: '提示',
+                    content: 'OpenAI Compatible 模式需要填写 Base URL',
+                });
                 document.getElementById('llm-base-url-input')?.focus();
                 return;
             }
@@ -999,7 +1005,13 @@ function attachBreakdownEvents() {
     rootContainer.querySelectorAll('[data-delete-shot]').forEach(btn => {
         btn.addEventListener('click', async () => {
             const shotId = Number(btn.dataset.deleteShot);
-            if (!confirm('确认删除这个分镜？')) return;
+            const confirmed = await confirmAction({
+                title: '删除分镜',
+                content: '确认删除这个分镜？',
+                positiveText: '删除',
+                negativeText: '取消',
+            });
+            if (!confirmed) return;
             try {
                 await window.go.main.App.DeleteV1Shot(shotId);
                 await loadWorkspace({ preserveSelection: true });
@@ -1026,7 +1038,13 @@ function attachBreakdownEvents() {
     rootContainer.querySelectorAll('[data-split-shot]').forEach(btn => {
         btn.addEventListener('click', async () => {
             const shotId = Number(btn.dataset.splitShot);
-            const second = prompt('请输入拆分后“第二镜”的画面内容');
+            const second = await promptAction({
+                title: '拆分分镜',
+                content: '请输入拆分后“第二镜”的画面内容',
+                placeholder: '请输入拆分后“第二镜”的画面内容',
+                positiveText: '拆分',
+                negativeText: '取消',
+            });
             if (second === null) return;
             try {
                 await window.go.main.App.SplitShot({

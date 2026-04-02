@@ -267,15 +267,13 @@ import {
   NTabPane,
   NTabs,
   NTag,
-  useDialog,
-  useMessage,
 } from 'naive-ui';
 import MainLayout from '@/layouts/MainLayout.vue';
 import ShotCard from '@/components/Board/ShotCard.vue';
 import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
 import LegacyStoryboardV2Bridge from '@/components/LegacyStoryboardV2Bridge.vue';
-import { confirmAction } from '@/confirm.js';
+import { appMessage, confirmAction, promptAction } from '@/confirm.js';
 import { useAppSettingsStore } from '@/stores/appSettings';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { t, translateStatus } from '@/i18n.js';
@@ -283,9 +281,6 @@ import { t, translateStatus } from '@/i18n.js';
 const route = useRoute();
 const appSettings = useAppSettingsStore();
 const workspace = useWorkspaceStore();
-const dialog = useDialog();
-const message = useMessage();
-
 const panelMode = ref('workbench');
 const assetTab = ref('character');
 const isV2 = ref(false);
@@ -470,9 +465,9 @@ function removeRefRow(key, index) {
 async function handleCreateShot() {
   try {
     await workspace.createShot(0);
-    message.success(t('msg.shot_created'));
+    appMessage.success(t('msg.shot_created'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.shot_create_failed')));
+    appMessage.error(String(err?.message || err || t('msg.shot_create_failed')));
   }
 }
 
@@ -493,15 +488,15 @@ async function handleSaveShot() {
       elements: shotDraft.elements.filter((r) => r.id || r.name || r.prompt),
       styles: shotDraft.styles.filter((r) => r.id || r.name || r.prompt),
     });
-    message.success(t('msg.shot_saved'));
+    appMessage.success(t('msg.shot_saved'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.save_failed')));
+    appMessage.error(String(err?.message || err || t('msg.save_failed')));
   }
 }
 
 async function handleDeleteShot() {
   if (!selectedShot.value) return;
-  const confirmed = await confirmAction(dialog, {
+  const confirmed = await confirmAction({
     title: t('btn.delete'),
     content: t('confirm.delete_shot'),
     positiveText: t('btn.delete'),
@@ -510,9 +505,9 @@ async function handleDeleteShot() {
   if (!confirmed) return;
   try {
     await workspace.deleteShot(selectedShot.value.id);
-    message.success(t('msg.shot_deleted'));
+    appMessage.success(t('msg.shot_deleted'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.delete_failed')));
+    appMessage.error(String(err?.message || err || t('msg.delete_failed')));
   }
 }
 
@@ -520,21 +515,27 @@ async function handleMergeShot() {
   if (!selectedShot.value) return;
   try {
     await workspace.mergeShot(selectedShot.value.id);
-    message.success(t('msg.shot_merged'));
+    appMessage.success(t('msg.shot_merged'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.merge_failed')));
+    appMessage.error(String(err?.message || err || t('msg.merge_failed')));
   }
 }
 
 async function handleSplitShot() {
   if (!selectedShot.value) return;
-  const second = window.prompt(t('prompt.split_shot'));
+  const second = await promptAction({
+    title: t('btn.split'),
+    content: t('prompt.split_shot'),
+    placeholder: t('prompt.split_shot'),
+    positiveText: t('btn.split'),
+    negativeText: t('btn.cancel'),
+  });
   if (second === null) return;
   try {
     await workspace.splitShot(selectedShot.value.id, second);
-    message.success(t('msg.shot_split'));
+    appMessage.success(t('msg.shot_split'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.split_failed')));
+    appMessage.error(String(err?.message || err || t('msg.split_failed')));
   }
 }
 
@@ -542,16 +543,16 @@ async function handleLoadSourceFile() {
   try {
     await workspace.selectStoryboardSourceFile();
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.import_failed')));
+    appMessage.error(String(err?.message || err || t('msg.import_failed')));
   }
 }
 
 async function handleDecompose() {
   try {
     await workspace.decomposeStoryboard();
-    message.success(t('msg.decompose_done'));
+    appMessage.success(t('msg.decompose_done'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.decompose_failed')));
+    appMessage.error(String(err?.message || err || t('msg.decompose_failed')));
   }
 }
 
@@ -559,18 +560,18 @@ async function handleSaveAsset(catalogId) {
   const draft = assetDraftById[catalogId];
   try {
     await workspace.updateAssetCatalog(catalogId, draft?.name || '', draft?.prompt || '');
-    message.success(t('msg.asset_saved'));
+    appMessage.success(t('msg.asset_saved'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.asset_save_failed')));
+    appMessage.error(String(err?.message || err || t('msg.asset_save_failed')));
   }
 }
 
 async function handleUploadAsset(catalogId) {
   try {
     await workspace.uploadAssetImage(catalogId);
-    message.success(t('msg.upload_done'));
+    appMessage.success(t('msg.upload_done'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.upload_failed')));
+    appMessage.error(String(err?.message || err || t('msg.upload_failed')));
   }
 }
 
@@ -578,27 +579,27 @@ async function handleGenerateAsset(catalogId) {
   const draft = assetDraftById[catalogId];
   try {
     await workspace.generateAssetImage(catalogId, draft?.prompt || '', parseMultilineList(draft?.inputImages || ''));
-    message.success(t('msg.asset_generate_submitted'));
+    appMessage.success(t('msg.asset_generate_submitted'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.asset_generate_failed')));
+    appMessage.error(String(err?.message || err || t('msg.asset_generate_failed')));
   }
 }
 
 async function handleToggleAssetGood(versionId) {
   try {
     await workspace.toggleAssetVersionGood(versionId);
-    message.success(t('msg.good_updated'));
+    appMessage.success(t('msg.good_updated'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.good_update_failed')));
+    appMessage.error(String(err?.message || err || t('msg.good_update_failed')));
   }
 }
 
 async function handleUploadFrame(shotId, frameType) {
   try {
     await workspace.uploadShotFrame(shotId, frameType);
-    message.success(t('msg.frame_upload_done'));
+    appMessage.success(t('msg.frame_upload_done'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.frame_upload_failed')));
+    appMessage.error(String(err?.message || err || t('msg.frame_upload_failed')));
   }
 }
 
@@ -607,18 +608,18 @@ async function handleGenerateFrame(shotId, frameType) {
   const draft = frameDraftByKey[key] || { prompt: '', inputImages: '' };
   try {
     await workspace.generateShotFrame(shotId, frameType, draft.prompt, parseMultilineList(draft.inputImages));
-    message.success(t('msg.frame_generate_submitted'));
+    appMessage.success(t('msg.frame_generate_submitted'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.frame_generate_failed')));
+    appMessage.error(String(err?.message || err || t('msg.frame_generate_failed')));
   }
 }
 
 async function handleToggleFrameGood(versionId) {
   try {
     await workspace.toggleShotFrameGood(versionId);
-    message.success(t('msg.frame_good_updated'));
+    appMessage.success(t('msg.frame_good_updated'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.frame_good_failed')));
+    appMessage.error(String(err?.message || err || t('msg.frame_good_failed')));
   }
 }
 
@@ -637,36 +638,36 @@ async function handleSaveTake() {
       firstFramePath: takeDraft.chainFromPrev ? '' : (selectedShot.value.active_start_frame?.image_path || ''),
       lastFramePath: selectedShot.value.active_end_frame?.image_path || '',
     });
-    message.success(t('msg.take_saved'));
+    appMessage.success(t('msg.take_saved'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.take_save_failed')));
+    appMessage.error(String(err?.message || err || t('msg.take_save_failed')));
   }
 }
 
 async function handleGenerateTake(takeId) {
   try {
     await workspace.generateTake(takeId);
-    message.success(t('msg.generate_submitted'));
+    appMessage.success(t('msg.generate_submitted'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.generate_failed')));
+    appMessage.error(String(err?.message || err || t('msg.generate_failed')));
   }
 }
 
 async function handleToggleGoodTake(takeId) {
   try {
     await workspace.toggleGoodTake(takeId);
-    message.success(t('msg.good_updated'));
+    appMessage.success(t('msg.good_updated'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.action_failed')));
+    appMessage.error(String(err?.message || err || t('msg.action_failed')));
   }
 }
 
 async function handleExport() {
   try {
     await workspace.exportProject();
-    message.success(t('msg.export_triggered'));
+    appMessage.success(t('msg.export_triggered'));
   } catch (err) {
-    message.error(String(err?.message || err || t('msg.export_failed')));
+    appMessage.error(String(err?.message || err || t('msg.export_failed')));
   }
 }
 

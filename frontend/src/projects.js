@@ -1,5 +1,6 @@
 import { applyLanguage } from './i18n.js';
 import { formatError, reportError } from './errors.js';
+import { confirmAction } from './confirm.js';
 
 // ============================================================
 // Projects Page
@@ -137,7 +138,13 @@ function attachEvents(container) {
     container.querySelectorAll('[data-delete-project]').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = parseInt(btn.dataset.deleteProject);
-            if (!confirm('Are you sure?')) return;
+            const confirmed = await confirmAction({
+                title: 'Delete Project',
+                content: 'Are you sure?',
+                positiveText: 'Delete',
+                negativeText: 'Cancel',
+            });
+            if (!confirmed) return;
             try {
                 await window.go.main.App.DeleteProject(id);
                 await renderProjectsPage(container);
