@@ -66,6 +66,8 @@ export const i18nData = {
     'btn.split': 'Split',
     'btn.mark_good': 'Mark Good',
     'btn.unmark_good': 'Unmark Good',
+    'btn.copy': 'Copy',
+    'btn.close': 'Close',
 
     'footer.text': '&copy; 2026 Spark',
 
@@ -276,6 +278,8 @@ export const i18nData = {
     'msg.drop_frame_replaced': 'Frame reference replaced',
     'msg.export_triggered': 'Export started',
     'msg.export_failed': 'Export failed',
+    'msg.error_copied': 'Error message copied',
+    'msg.copy_failed': 'Copy failed',
 
     'prompt.split_shot': 'Enter the visual content for the second shot after splitting',
     'confirm.delete_shot': 'Delete this shot?',
@@ -286,6 +290,8 @@ export const i18nData = {
     'workspace.separate_apikey_required': 'Please enter a dedicated API Key first',
 
     'error.unknown': 'Unknown error',
+    'error.dialog_title': 'Error Details',
+    'error.dialog_hint': 'The full error message is shown below. You can copy it directly from this dialog.',
     'error.hint.apikey_missing': 'Suggestion: open Settings in the top-right corner and fill in a valid, non-expired API Key.',
     'error.hint.unauthorized': 'Suggestion: the API Key may be invalid or unauthorized. Update it in Settings and try again.',
     'error.hint.rate_limit': 'Suggestion: requests may be rate-limited. Wait 30-60 seconds before retrying, or reduce concurrency.',
@@ -369,6 +375,8 @@ export const i18nData = {
     'btn.split': '拆分',
     'btn.mark_good': '标记 Good',
     'btn.unmark_good': '取消 Good',
+    'btn.copy': '复制',
+    'btn.close': '关闭',
 
     'footer.text': '&copy; 2026 Spark',
 
@@ -579,6 +587,8 @@ export const i18nData = {
     'msg.drop_frame_replaced': '帧参考图已替换',
     'msg.export_triggered': '导出任务已触发',
     'msg.export_failed': '导出失败',
+    'msg.error_copied': '已复制报错信息',
+    'msg.copy_failed': '复制失败',
 
     'prompt.split_shot': '请输入拆分后第二镜的画面内容',
     'confirm.delete_shot': '确认删除这个分镜？',
@@ -589,6 +599,8 @@ export const i18nData = {
     'workspace.separate_apikey_required': '请先填写独立 API Key',
 
     'error.unknown': '未知错误',
+    'error.dialog_title': '错误详情',
+    'error.dialog_hint': '完整报错信息如下，你可以直接在这个弹窗里复制。',
     'error.hint.apikey_missing': '建议：打开右上角【设置】填写 API Key；确认 Key 有效且未过期。',
     'error.hint.unauthorized': '建议：API Key 可能无效或无权限；请在【设置】更新正确的 Key。',
     'error.hint.rate_limit': '建议：请求过于频繁或被限流；稍等 30-60 秒后重试，或降低并发操作。',

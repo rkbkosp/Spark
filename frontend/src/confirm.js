@@ -1,6 +1,8 @@
 import { h } from 'vue';
 import { createDiscreteApi, darkTheme, NInput } from 'naive-ui';
 import { themeOverrides } from '@/theme.js';
+import { t } from '@/i18n.js';
+import { ClipboardSetText } from '../wailsjs/runtime/runtime.js';
 
 let cachedUi = null;
 
@@ -23,8 +25,70 @@ export function getDialogApi() {
   return getUi().dialog;
 }
 
+function normalizeMessageText(value) {
+  if (value instanceof Error) {
+    return String(value.message || value);
+  }
+  return String(value || '').trim();
+}
+
+async function copyText(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to the Wails runtime clipboard API.
+  }
+
+  try {
+    await ClipboardSetText(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function showErrorDialog(message) {
+  const text = normalizeMessageText(message);
+  if (!text) return;
+
+  const dialog = getDialogApi();
+  dialog.create({
+    title: t('error.dialog_title'),
+    positiveText: t('btn.copy'),
+    negativeText: t('btn.close'),
+    maskClosable: true,
+    closeOnEsc: true,
+    content: () => h('div', { class: 'space-y-3' }, [
+      h('div', { class: 'text-sm text-zinc-300 whitespace-pre-wrap' }, t('error.dialog_hint')),
+      h(NInput, {
+        value: text,
+        type: 'textarea',
+        readonly: true,
+        autosize: { minRows: 6, maxRows: 14 },
+      }),
+    ]),
+    onPositiveClick: async () => {
+      const copied = await copyText(text);
+      if (copied) {
+        getUi().message.success(t('msg.error_copied'));
+      } else {
+        getUi().message.error(t('msg.copy_failed'));
+      }
+      return true;
+    },
+  });
+}
+
 export const appMessage = new Proxy({}, {
   get(_target, prop) {
+    if (prop === 'error') {
+      return (value) => showErrorDialog(value);
+    }
     return getUi().message[prop];
   },
 });
