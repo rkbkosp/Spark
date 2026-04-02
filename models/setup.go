@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"seedance-client/config"
 
 	"gorm.io/driver/sqlite"
@@ -13,6 +14,8 @@ func InitDB() {
 	if err != nil {
 		panic("failed to connect database")
 	}
+
+	applySQLitePragmas()
 
 	DB.AutoMigrate(
 		&Project{},
@@ -51,4 +54,36 @@ func InitDB() {
 	DB.Exec(`UPDATE storyboards SET shot_order = id WHERE shot_order IS NULL OR shot_order = 0`)
 	DB.Exec(`UPDATE storyboards SET estimated_duration = 5 WHERE estimated_duration IS NULL OR estimated_duration = 0`)
 	DB.Exec(`UPDATE takes SET generation_mode = 'standard' WHERE generation_mode IS NULL OR generation_mode = ''`)
+
+	ensureSQLiteIndexes()
+}
+
+func applySQLitePragmas() {
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA busy_timeout=5000;",
+		"PRAGMA synchronous=NORMAL;",
+		"PRAGMA temp_store=MEMORY;",
+	}
+
+	for _, pragma := range pragmas {
+		if err := DB.Exec(pragma).Error; err != nil {
+			panic(fmt.Sprintf("failed to apply sqlite pragma %q: %v", pragma, err))
+		}
+	}
+}
+
+func ensureSQLiteIndexes() {
+	statements := []string{
+		"CREATE INDEX IF NOT EXISTS idx_takes_status_storyboard_created ON takes(status, storyboard_id, created_at);",
+		"CREATE INDEX IF NOT EXISTS idx_storyboards_project_order ON storyboards(project_id, shot_order);",
+		"CREATE INDEX IF NOT EXISTS idx_shot_frame_versions_storyboard_frame_version ON shot_frame_versions(storyboard_id, frame_type, version_no);",
+		"CREATE INDEX IF NOT EXISTS idx_asset_versions_catalog_version_created ON asset_versions(catalog_id, version_no, created_at);",
+	}
+
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			panic(fmt.Sprintf("failed to ensure sqlite index %q: %v", statement, err))
+		}
+	}
 }

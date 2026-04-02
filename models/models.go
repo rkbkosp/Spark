@@ -38,13 +38,13 @@ type Project struct {
 
 type Storyboard struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
-	ProjectID uint      `json:"project_id"`
+	ProjectID uint      `gorm:"index:idx_storyboards_project_order,priority:1;index" json:"project_id"`
 	Takes     []Take    `gorm:"foreignKey:StoryboardID;constraint:OnDelete:CASCADE;" json:"takes"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
 	// V1 storyboard structured metadata
-	ShotOrder         int    `gorm:"index" json:"shot_order"`
+	ShotOrder         int    `gorm:"index:idx_storyboards_project_order,priority:2;index" json:"shot_order"`
 	ShotNo            string `json:"shot_no"`
 	ShotSize          string `json:"shot_size"`
 	CameraMovement    string `json:"camera_movement"`
@@ -63,28 +63,28 @@ type Storyboard struct {
 
 type Take struct {
 	ID                 uint      `gorm:"primaryKey" json:"id"`
-	StoryboardID       uint      `json:"storyboard_id"`
+	StoryboardID       uint      `gorm:"index:idx_takes_status_storyboard_created,priority:2;index" json:"storyboard_id"`
 	Prompt             string    `json:"prompt"`
-	FirstFramePath     string    `json:"first_frame_path"`      // Local path (uploaded)
-	LastFramePath      string    `json:"last_frame_path"`       // Local path (uploaded)
-	ModelID            string    `json:"model_id"`              // e.g. "doubao-seedance-1-5-pro-251215"
-	Ratio              string    `json:"ratio"`                 // "16:9", "adaptive"
-	Duration           int       `json:"duration"`              // 5
-	GenerateAudio      bool      `json:"generate_audio"`        // false
-	TaskID             string    `json:"task_id"`               // Volcano Task ID
-	Status             string    `json:"status"`                // Queued, Running, Succeeded, Failed
-	VideoURL           string    `json:"video_url"`             // Remote Result URL
-	LastFrameURL       string    `json:"last_frame_url"`        // Remote Result Last Frame URL
-	LocalVideoPath     string    `json:"local_video_path"`      // Local cached video path
-	LocalLastFramePath string    `json:"local_last_frame_path"` // Local cached last frame path
-	DownloadStatus     string    `json:"download_status"`       // pending, downloading, completed, failed
-	ServiceTier        string    `json:"service_tier"`          // "standard" or "flex"
-	TokenUsage         int       `json:"token_usage"`           // Usage.CompletionTokens
+	FirstFramePath     string    `json:"first_frame_path"`                                                   // Local path (uploaded)
+	LastFramePath      string    `json:"last_frame_path"`                                                    // Local path (uploaded)
+	ModelID            string    `json:"model_id"`                                                           // e.g. "doubao-seedance-1-5-pro-251215"
+	Ratio              string    `json:"ratio"`                                                              // "16:9", "adaptive"
+	Duration           int       `json:"duration"`                                                           // 5
+	GenerateAudio      bool      `json:"generate_audio"`                                                     // false
+	TaskID             string    `json:"task_id"`                                                            // Volcano Task ID
+	Status             string    `gorm:"index:idx_takes_status_storyboard_created,priority:1" json:"status"` // Queued, Running, Succeeded, Failed
+	VideoURL           string    `json:"video_url"`                                                          // Remote Result URL
+	LastFrameURL       string    `json:"last_frame_url"`                                                     // Remote Result Last Frame URL
+	LocalVideoPath     string    `json:"local_video_path"`                                                   // Local cached video path
+	LocalLastFramePath string    `json:"local_last_frame_path"`                                              // Local cached last frame path
+	DownloadStatus     string    `json:"download_status"`                                                    // pending, downloading, completed, failed
+	ServiceTier        string    `json:"service_tier"`                                                       // "standard" or "flex"
+	TokenUsage         int       `json:"token_usage"`                                                        // Usage.CompletionTokens
 	ExpiresAfter       int64     `json:"expires_after"`
 	IsGood             bool      `json:"is_good"` // "Good Take" marker
 	ChainFromPrev      bool      `json:"chain_from_prev"`
 	GenerationMode     string    `gorm:"default:standard" json:"generation_mode"` // standard / flat
-	CreatedAt          time.Time `json:"created_at"`
+	CreatedAt          time.Time `gorm:"index:idx_takes_status_storyboard_created,priority:3" json:"created_at"`
 }
 
 // AssetCatalog is a project-level reusable asset prompt definition.
@@ -104,8 +104,8 @@ type AssetCatalog struct {
 
 type AssetVersion struct {
 	ID         uint      `gorm:"primaryKey" json:"id"`
-	CatalogID  uint      `gorm:"index" json:"catalog_id"`
-	VersionNo  int       `json:"version_no"`
+	CatalogID  uint      `gorm:"index:idx_asset_versions_catalog_version_created,priority:1;index" json:"catalog_id"`
+	VersionNo  int       `gorm:"index:idx_asset_versions_catalog_version_created,priority:2" json:"version_no"`
 	ImagePath  string    `json:"image_path"`  // local cached image path
 	SourceType string    `json:"source_type"` // generated / uploaded
 	ModelID    string    `json:"model_id"`
@@ -113,15 +113,15 @@ type AssetVersion struct {
 	TaskID     string    `json:"task_id"`
 	Status     string    `json:"status"` // Draft / Running / Succeeded / Failed
 	IsGood     bool      `json:"is_good"`
-	CreatedAt  time.Time `json:"created_at"`
+	CreatedAt  time.Time `gorm:"index:idx_asset_versions_catalog_version_created,priority:3" json:"created_at"`
 }
 
 // ShotFrameVersion stores start/end frames per storyboard with versioning.
 type ShotFrameVersion struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
-	StoryboardID uint      `gorm:"index" json:"storyboard_id"`
-	FrameType    string    `gorm:"index" json:"frame_type"` // start / end
-	VersionNo    int       `json:"version_no"`
+	StoryboardID uint      `gorm:"index:idx_shot_frame_versions_storyboard_frame_version,priority:1;index" json:"storyboard_id"`
+	FrameType    string    `gorm:"index:idx_shot_frame_versions_storyboard_frame_version,priority:2;index" json:"frame_type"` // start / end
+	VersionNo    int       `gorm:"index:idx_shot_frame_versions_storyboard_frame_version,priority:3" json:"version_no"`
 	ImagePath    string    `json:"image_path"`  // local cached image path
 	SourceType   string    `json:"source_type"` // generated / uploaded
 	ModelID      string    `json:"model_id"`
