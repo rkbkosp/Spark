@@ -1,7 +1,7 @@
 <template>
   <LegacyStoryboardV2Bridge v-if="isV2" :project-id="projectId" />
 
-  <MainLayout v-else>
+  <MainLayout v-else :right-collapsed="panelMode !== 'workbench'">
     <template #topbar>
       <div class="flex items-center gap-2">
         <RouterLink to="/" class="text-xs text-zinc-400 hover:text-zinc-200">{{ t('workbench.back_to_projects') }}</RouterLink>
@@ -21,9 +21,60 @@
           </n-tabs>
         </section>
 
-        <section class="panel-surface p-3 min-h-0 flex-1 overflow-hidden">
-          <h3 class="panel-title mb-2">{{ t('workbench.shots') }}</h3>
-          <VirtualList class="min-h-0 flex-1" :items="workspace.storyboards" :item-height="88" :threshold="40">
+        <section v-if="panelMode === 'breakdown'" class="panel-surface p-3 min-h-0 flex-1 overflow-auto">
+          <h3 class="panel-title mb-2">{{ t('workbench.source_import') }}</h3>
+          <div class="space-y-2">
+            <div class="rounded border border-zinc-800 bg-zinc-950/50 p-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="text-xs uppercase tracking-[0.18em] text-zinc-500">{{ t('workbench.binding.text.title') }}</div>
+                  <div class="text-sm text-zinc-100">{{ textBindingTitle }}</div>
+                  <div class="text-xs text-zinc-400">{{ textBindingDetail }}</div>
+                </div>
+                <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
+              </div>
+            </div>
+            <n-checkbox v-model:checked="workspace.replaceExistingOnDecompose">{{ t('workbench.field.replace_existing') }}</n-checkbox>
+            <n-input
+              v-model:value="workspace.decomposeText"
+              type="textarea"
+              :autosize="{ minRows: 14, maxRows: 22 }"
+              :placeholder="t('workbench.field.source_text')"
+            />
+            <div class="flex gap-2">
+              <n-button secondary :disabled="decomposeLoading" @click="handleLoadSourceFile">{{ t('workbench.import_file') }}</n-button>
+              <n-button type="primary" :loading="decomposeLoading" @click="handleDecompose">{{ t('workbench.decompose') }}</n-button>
+            </div>
+            <div v-if="decomposeLoading" class="text-xs text-amber-200">{{ t('workbench.decompose_running') }}</div>
+          </div>
+        </section>
+
+        <template v-else-if="panelMode === 'assets'">
+          <section class="panel-surface p-2">
+            <n-tabs v-model:value="assetTab" type="line" size="small">
+              <n-tab-pane name="character" :tab="t('catalog.character')" />
+              <n-tab-pane name="scene" :tab="t('catalog.scene')" />
+              <n-tab-pane name="element" :tab="t('catalog.element')" />
+              <n-tab-pane name="style" :tab="t('catalog.style')" />
+            </n-tabs>
+          </section>
+          <section class="panel-surface p-3 min-h-0 flex-1 overflow-auto">
+            <div class="space-y-2">
+              <div class="text-xs text-zinc-500">{{ assetStageHint }}</div>
+              <div class="rounded border border-zinc-800 bg-zinc-950/40 p-3 text-xs text-zinc-400">
+                {{ imageBindingDetail }}
+              </div>
+            </div>
+          </section>
+        </template>
+
+        <section v-else class="panel-surface p-3 min-h-0 flex flex-1 flex-col overflow-hidden">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h3 class="panel-title">{{ t('workbench.shots') }}</h3>
+            <span class="text-[11px] text-zinc-500">{{ workspace.storyboards.length }}</span>
+          </div>
+          <div v-if="workspace.storyboards.length === 0" class="text-xs text-zinc-500">{{ t('workbench.no_shots') }}</div>
+          <VirtualList v-else class="min-h-0 flex-1" :items="workspace.storyboards" :item-height="88" :threshold="40">
             <template #default="{ item: shot }">
               <div class="h-full pb-2">
                 <ShotCard
@@ -35,13 +86,32 @@
               </div>
             </template>
           </VirtualList>
-          <n-button class="mt-3 w-full" size="small" secondary @click="handleCreateShot">{{ t('workbench.create_shot') }}</n-button>
         </section>
       </div>
     </template>
 
     <template #center>
-      <div v-if="panelMode === 'breakdown'" class="h-full min-h-0 grid grid-cols-1 2xl:grid-cols-2 gap-3 overflow-hidden">
+      <div v-if="panelMode === 'breakdown'" class="h-full min-h-0 grid grid-cols-1 2xl:grid-cols-[clamp(240px,26vw,320px)_minmax(0,1fr)] gap-3 overflow-hidden">
+        <section class="panel-surface p-3 min-h-0 flex flex-col overflow-hidden">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h3 class="panel-title">{{ t('workbench.shots') }}</h3>
+            <n-button size="small" secondary @click="handleCreateShot">{{ t('workbench.create_shot') }}</n-button>
+          </div>
+          <div v-if="workspace.storyboards.length === 0" class="text-xs text-zinc-500">{{ t('workbench.no_shots') }}</div>
+          <VirtualList v-else class="min-h-0 flex-1" :items="workspace.storyboards" :item-height="88" :threshold="40">
+            <template #default="{ item: shot }">
+              <div class="h-full pb-2">
+                <ShotCard
+                  :shot="shot"
+                  :selected="shot.id === workspace.selectedShotId"
+                  virtualized
+                  @select="workspace.selectShot"
+                />
+              </div>
+            </template>
+          </VirtualList>
+        </section>
+
         <section class="panel-surface p-3 overflow-auto">
           <h3 class="panel-title mb-2">{{ t('workbench.shot_editor') }}</h3>
           <div v-if="!selectedShot" class="text-xs text-zinc-500">{{ t('workbench.no_shots') }}</div>
@@ -106,201 +176,56 @@
             </div>
           </div>
         </section>
-
-        <section class="panel-surface p-3 overflow-auto">
-          <h3 class="panel-title mb-2">{{ t('workbench.source_import') }}</h3>
-          <div class="space-y-2">
-            <div class="rounded border border-zinc-800 bg-zinc-950/50 p-3">
-              <div class="flex items-start justify-between gap-3">
-                <div class="space-y-1">
-                  <div class="text-xs uppercase tracking-[0.18em] text-zinc-500">{{ t('workbench.binding.text.title') }}</div>
-                  <div class="text-sm text-zinc-100">{{ textBindingTitle }}</div>
-                  <div class="text-xs text-zinc-400">{{ textBindingDetail }}</div>
-                </div>
-                <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
-              </div>
-            </div>
-            <n-checkbox v-model:checked="workspace.replaceExistingOnDecompose">{{ t('workbench.field.replace_existing') }}</n-checkbox>
-            <n-input
-              v-model:value="workspace.decomposeText"
-              type="textarea"
-              :autosize="{ minRows: 14, maxRows: 20 }"
-              :placeholder="t('workbench.field.source_text')"
-            />
-            <div class="flex gap-2">
-              <n-button secondary :disabled="decomposeLoading" @click="handleLoadSourceFile">{{ t('workbench.import_file') }}</n-button>
-              <n-button type="primary" :loading="decomposeLoading" @click="handleDecompose">{{ t('workbench.decompose') }}</n-button>
-            </div>
-            <div v-if="decomposeLoading" class="text-xs text-amber-200">{{ t('workbench.decompose_running') }}</div>
-          </div>
-        </section>
       </div>
 
-      <div v-else-if="panelMode === 'assets'" class="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)] gap-3">
-        <section class="panel-surface p-2">
-          <n-tabs v-model:value="assetTab" type="line" size="small">
-            <n-tab-pane name="character" :tab="t('catalog.character')" />
-            <n-tab-pane name="scene" :tab="t('catalog.scene')" />
-            <n-tab-pane name="element" :tab="t('catalog.element')" />
-            <n-tab-pane name="style" :tab="t('catalog.style')" />
-            <n-tab-pane name="frames" :tab="t('catalog.frames')" />
-          </n-tabs>
-        </section>
-
-        <section class="panel-surface p-3 overflow-auto">
+      <div v-else-if="panelMode === 'assets'" class="h-full min-h-0">
+        <section class="panel-surface h-full p-3 overflow-auto">
           <div class="flex items-center justify-between gap-2 mb-3">
             <div class="text-xs text-zinc-500">{{ imageBindingDetail }}</div>
             <n-button size="tiny" secondary @click="openSettings">{{ t('nav.settings') }}</n-button>
           </div>
-          <template v-if="assetTab !== 'frames'">
-            <div v-if="filteredCatalogs.length === 0" class="text-xs text-zinc-500">{{ t('workbench.asset.empty') }}</div>
-            <div v-else class="space-y-3">
-              <article
-                v-for="catalog in filteredCatalogs"
-                :key="catalog.id"
-                class="border border-zinc-800 rounded p-2 space-y-2"
-                :data-asset-card-id="catalog.id"
-                :class="[
-                  largeAssetListEnabled ? 'render-occluded-card' : '',
-                  highlightedCatalogId === catalog.id ? 'border-amber-300/80 bg-amber-100/5 ring-2 ring-amber-200/40 shadow-[0_0_0_1px_rgba(253,224,71,0.18)]' : '',
-                ]"
-              >
-                <div class="grid grid-cols-1 xl:grid-cols-[180px_minmax(0,1fr)] gap-3">
-                  <div class="space-y-2">
-                    <div class="text-xs text-zinc-500">{{ catalog.asset_code }}</div>
-                    <div
-                      class="rounded border border-dashed border-zinc-700 bg-zinc-950/50 p-2 min-h-[160px] flex items-center justify-center"
-                      :style="dropTargetStyle"
-                      data-drop-kind="asset"
-                      :data-catalog-id="catalog.id"
-                    >
-                      <img
-                        v-if="catalog.active?.image_path"
-                        :src="toMediaSrc(catalog.active.image_path)"
-                        :alt="catalog.name || catalog.asset_code"
-                        draggable="true"
-                        class="max-h-40 object-contain cursor-grab"
-                        @dragstart="handleMediaDragStart($event, catalog.active.absolute_path, catalog.active.image_path, catalog.name || catalog.asset_code || 'asset')"
-                      >
-                      <div v-else class="text-xs text-zinc-500 text-center">{{ t('workbench.drop_replace_hint') }}</div>
-                    </div>
-                    <div class="grid grid-cols-3 gap-2">
-                      <button
-                        v-for="version in getDisplayedAssetVersions(catalog)"
-                        :key="version.id"
-                        type="button"
-                        class="rounded border p-1 text-[11px]"
-                        :class="version.is_good ? 'border-emerald-500 bg-zinc-900' : 'border-zinc-700 bg-zinc-950/70'"
-                        :style="dropTargetStyle"
-                        data-drop-kind="asset"
-                        :data-catalog-id="catalog.id"
-                        @click="handleToggleAssetGood(version.id)"
-                      >
-                        <img
-                          v-if="version.image_path"
-                          :src="toMediaSrc(version.image_path)"
-                          :alt="`V${version.version_no}`"
-                          draggable="true"
-                          class="h-20 w-full object-contain mb-1 cursor-grab"
-                          @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${catalog.name || catalog.asset_code || 'asset'}-v${version.version_no}`)"
-                        >
-                        <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div class="space-y-2">
-                    <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
-                    <PromptRefInput
-                      v-model="getAssetDraft(catalog).prompt"
-                      :min-rows="2"
-                      :max-rows="4"
-                      :asset-index="promptAssetIndex"
-                      :placeholder="t('workbench.field.prompt')"
-                      @asset-click="handlePromptAssetClick"
-                    />
-                    <div v-if="catalog.asset_type === 'character'" class="text-[11px] text-amber-300/90">
-                      {{ t('workbench.character_prompt_standard_hint') }}
-                    </div>
-                    <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
-                    <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
-                    <div class="flex gap-2 flex-wrap">
-                      <n-button size="small" @click="handleSaveAsset(catalog.id)">{{ t('btn.save') }}</n-button>
-                      <n-button size="small" @click="handleUploadAsset(catalog.id)">{{ t('btn.upload') }}</n-button>
-                      <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('btn.generate') }}</n-button>
-                      <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('workbench.retry_draw') }}</n-button>
-                    </div>
-                    <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                      <span>{{ historySummary(catalog.versions?.length || 0, catalog.version_count || 0) }}</span>
-                      <n-button
-                        v-if="(catalog.version_count || 0) > 1"
-                        size="tiny"
-                        tertiary
-                        @click="toggleAssetVersions(catalog.id)"
-                      >
-                        {{ isAssetVersionsExpanded(catalog.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: catalog.version_count }) }}
-                      </n-button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            </div>
-          </template>
-
-          <template v-else>
-            <div v-for="shot in workspace.storyboards" :key="`frame-${shot.id}`" class="border border-zinc-800 rounded p-2 mb-3">
-              <div class="text-xs text-zinc-400 mb-2">{{ shot.shot_no || t('shot.default_title', { id: shot.id }) }}</div>
-              <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
-                <div
-                  v-for="frameType in (shot.needs_end_frame !== false ? ['start', 'end'] : ['start'])"
-                  :key="`${shot.id}-${frameType}`"
-                  class="panel-surface p-2 space-y-2"
-                >
-                  <div class="text-xs text-zinc-500 mb-2">{{ frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end') }}</div>
+          <div v-if="filteredCatalogs.length === 0" class="text-xs text-zinc-500">{{ t('workbench.asset.empty') }}</div>
+          <div v-else class="space-y-3">
+            <article
+              v-for="catalog in filteredCatalogs"
+              :key="catalog.id"
+              class="border border-zinc-800 rounded p-2 space-y-2"
+              :data-asset-card-id="catalog.id"
+              :class="[
+                largeAssetListEnabled ? 'render-occluded-card' : '',
+                highlightedCatalogId === catalog.id ? 'border-amber-300/80 bg-amber-100/5 ring-2 ring-amber-200/40 shadow-[0_0_0_1px_rgba(253,224,71,0.18)]' : '',
+              ]"
+            >
+              <div class="grid grid-cols-1 xl:grid-cols-[180px_minmax(0,1fr)] gap-3">
+                <div class="space-y-2">
+                  <div class="text-xs text-zinc-500">{{ catalog.asset_code }}</div>
                   <div
                     class="rounded border border-dashed border-zinc-700 bg-zinc-950/50 p-2 min-h-[160px] flex items-center justify-center"
                     :style="dropTargetStyle"
-                    data-drop-kind="frame"
-                    :data-storyboard-id="shot.id"
-                    :data-frame-type="frameType"
+                    data-drop-kind="asset"
+                    :data-catalog-id="catalog.id"
                   >
                     <img
-                      v-if="(frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path)"
-                      :src="toMediaSrc(frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path)"
-                      :alt="frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end')"
+                      v-if="catalog.active?.image_path"
+                      :src="toMediaSrc(catalog.active.image_path)"
+                      :alt="catalog.name || catalog.asset_code"
                       draggable="true"
                       class="max-h-40 object-contain cursor-grab"
-                      @dragstart="handleMediaDragStart(
-                        $event,
-                        frameType === 'start' ? shot.active_start_frame?.absolute_path : shot.active_end_frame?.absolute_path,
-                        frameType === 'start' ? shot.active_start_frame?.image_path : shot.active_end_frame?.image_path,
-                        `${shot.shot_no || shot.id}-${frameType}`,
-                      )"
+                      @dragstart="handleMediaDragStart($event, catalog.active.absolute_path, catalog.active.image_path, catalog.name || catalog.asset_code || 'asset')"
                     >
                     <div v-else class="text-xs text-zinc-500 text-center">{{ t('workbench.drop_replace_hint') }}</div>
                   </div>
-                  <div class="flex items-center justify-between gap-2 mb-2 text-[11px] text-zinc-500">
-                    <span>{{ historySummary(getFrameVersions(shot, frameType).length, getFrameVersionCount(shot, frameType)) }}</span>
-                    <n-button
-                      v-if="getFrameVersionCount(shot, frameType) > 1"
-                      size="tiny"
-                      tertiary
-                      @click="toggleFrameVersions(shot.id, frameType)"
-                    >
-                      {{ isFrameVersionsExpanded(shot.id, frameType) ? t('workbench.history.collapse') : t('workbench.history.load', { count: getFrameVersionCount(shot, frameType) }) }}
-                    </n-button>
-                  </div>
                   <div class="grid grid-cols-3 gap-2">
                     <button
-                      v-for="version in getFrameVersions(shot, frameType)"
+                      v-for="version in getDisplayedAssetVersions(catalog)"
                       :key="version.id"
                       type="button"
                       class="rounded border p-1 text-[11px]"
                       :class="version.is_good ? 'border-emerald-500 bg-zinc-900' : 'border-zinc-700 bg-zinc-950/70'"
                       :style="dropTargetStyle"
-                      data-drop-kind="frame"
-                      :data-storyboard-id="shot.id"
-                      :data-frame-type="frameType"
-                      @click="handleToggleFrameGood(version.id)"
+                      data-drop-kind="asset"
+                      :data-catalog-id="catalog.id"
+                      @click="handleToggleAssetGood(version.id)"
                     >
                       <img
                         v-if="version.image_path"
@@ -308,35 +233,48 @@
                         :alt="`V${version.version_no}`"
                         draggable="true"
                         class="h-20 w-full object-contain mb-1 cursor-grab"
-                        @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${shot.shot_no || shot.id}-${frameType}-v${version.version_no}`)"
+                        @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${catalog.name || catalog.asset_code || 'asset'}-v${version.version_no}`)"
                       >
                       <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
                     </button>
                   </div>
+                </div>
+                <div class="space-y-2">
+                  <n-input v-model:value="getAssetDraft(catalog).name" :placeholder="t('workbench.field.name')" />
                   <PromptRefInput
-                    v-model="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).prompt"
+                    v-model="getAssetDraft(catalog).prompt"
                     :min-rows="2"
-                    :max-rows="3"
+                    :max-rows="4"
                     :asset-index="promptAssetIndex"
-                    :placeholder="t('workbench.field.frame_prompt')"
+                    :placeholder="t('workbench.field.prompt')"
                     @asset-click="handlePromptAssetClick"
                   />
+                  <div v-if="catalog.asset_type === 'character'" class="text-[11px] text-amber-300/90">
+                    {{ t('workbench.character_prompt_standard_hint') }}
+                  </div>
                   <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
-                  <n-input
-                    v-model:value="getFrameDraft(shot.id, frameType, getFramePromptFallback(shot, frameType)).inputImages"
-                    class="mt-2"
-                    type="textarea"
-                    :autosize="{ minRows: 2, maxRows: 3 }"
-                    :placeholder="t('workbench.field.input_images_multiline')"
-                  />
-                  <div class="flex gap-2 mt-2">
-                    <n-button size="small" @click="handleUploadFrame(shot.id, frameType)">{{ t('btn.upload') }}</n-button>
-                    <n-button size="small" secondary @click="handleGenerateFrame(shot.id, frameType)">{{ t('btn.generate') }}</n-button>
+                  <n-input v-model:value="getAssetDraft(catalog).inputImages" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('workbench.field.input_images_multiline')" />
+                  <div class="flex gap-2 flex-wrap">
+                    <n-button size="small" @click="handleSaveAsset(catalog.id)">{{ t('btn.save') }}</n-button>
+                    <n-button size="small" @click="handleUploadAsset(catalog.id)">{{ t('btn.upload') }}</n-button>
+                    <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('btn.generate') }}</n-button>
+                    <n-button size="small" secondary @click="handleGenerateAsset(catalog.id)">{{ t('workbench.retry_draw') }}</n-button>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                    <span>{{ historySummary(catalog.versions?.length || 0, catalog.version_count || 0) }}</span>
+                    <n-button
+                      v-if="(catalog.version_count || 0) > 1"
+                      size="tiny"
+                      tertiary
+                      @click="toggleAssetVersions(catalog.id)"
+                    >
+                      {{ isAssetVersionsExpanded(catalog.id) ? t('workbench.history.collapse') : t('workbench.history.load', { count: catalog.version_count }) }}
+                    </n-button>
                   </div>
                 </div>
               </div>
-            </div>
-          </template>
+            </article>
+          </div>
         </section>
       </div>
 
@@ -351,7 +289,100 @@
     </template>
 
     <template #right>
-      <div class="h-full min-h-0 flex flex-col gap-3 overflow-auto">
+      <div v-if="panelMode === 'workbench'" class="h-full min-h-0 flex flex-col gap-3 overflow-auto">
+        <section class="panel-surface p-3 space-y-3">
+          <div>
+            <h2 class="panel-title">{{ t('workbench.shot_workspace') }}</h2>
+            <div class="text-xs text-zinc-500">{{ selectedShotLabel || t('workbench.no_selected_shot') }}</div>
+          </div>
+          <div v-if="!selectedShot" class="text-xs text-zinc-500">{{ t('workbench.no_selected_shot') }}</div>
+          <template v-else>
+            <article
+              v-for="frameType in selectedFrameTypes"
+              :key="`${selectedShot.id}-${frameType}`"
+              class="rounded border border-zinc-800 bg-zinc-950/40 p-2 space-y-2"
+            >
+              <div class="text-xs text-zinc-500">{{ frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end') }}</div>
+              <div
+                class="rounded border border-dashed border-zinc-700 bg-zinc-950/50 p-2 min-h-[140px] flex items-center justify-center"
+                :style="dropTargetStyle"
+                data-drop-kind="frame"
+                :data-storyboard-id="selectedShot.id"
+                :data-frame-type="frameType"
+              >
+                <img
+                  v-if="(frameType === 'start' ? selectedShot.active_start_frame?.image_path : selectedShot.active_end_frame?.image_path)"
+                  :src="toMediaSrc(frameType === 'start' ? selectedShot.active_start_frame?.image_path : selectedShot.active_end_frame?.image_path)"
+                  :alt="frameType === 'start' ? t('workbench.frame.start') : t('workbench.frame.end')"
+                  draggable="true"
+                  class="max-h-36 object-contain cursor-grab"
+                  @dragstart="handleMediaDragStart(
+                    $event,
+                    frameType === 'start' ? selectedShot.active_start_frame?.absolute_path : selectedShot.active_end_frame?.absolute_path,
+                    frameType === 'start' ? selectedShot.active_start_frame?.image_path : selectedShot.active_end_frame?.image_path,
+                    `${selectedShot.shot_no || selectedShot.id}-${frameType}`,
+                  )"
+                >
+                <div v-else class="text-xs text-zinc-500 text-center">{{ t('workbench.drop_replace_hint') }}</div>
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <span>{{ historySummary(getFrameVersions(selectedShot, frameType).length, getFrameVersionCount(selectedShot, frameType)) }}</span>
+                <n-button
+                  v-if="getFrameVersionCount(selectedShot, frameType) > 1"
+                  size="tiny"
+                  tertiary
+                  @click="toggleFrameVersions(selectedShot.id, frameType)"
+                >
+                  {{ isFrameVersionsExpanded(selectedShot.id, frameType) ? t('workbench.history.collapse') : t('workbench.history.load', { count: getFrameVersionCount(selectedShot, frameType) }) }}
+                </n-button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  v-for="version in getFrameVersions(selectedShot, frameType)"
+                  :key="version.id"
+                  type="button"
+                  class="rounded border p-1 text-[11px]"
+                  :class="version.is_good ? 'border-emerald-500 bg-zinc-900' : 'border-zinc-700 bg-zinc-950/70'"
+                  :style="dropTargetStyle"
+                  data-drop-kind="frame"
+                  :data-storyboard-id="selectedShot.id"
+                  :data-frame-type="frameType"
+                  @click="handleToggleFrameGood(version.id)"
+                >
+                  <img
+                    v-if="version.image_path"
+                    :src="toMediaSrc(version.image_path)"
+                    :alt="`V${version.version_no}`"
+                    draggable="true"
+                    class="h-20 w-full object-contain mb-1 cursor-grab"
+                    @dragstart.stop="handleMediaDragStart($event, version.absolute_path, version.image_path, `${selectedShot.shot_no || selectedShot.id}-${frameType}-v${version.version_no}`)"
+                  >
+                  <span>V{{ version.version_no }}{{ version.is_good ? '★' : '' }}</span>
+                </button>
+              </div>
+              <PromptRefInput
+                v-model="getFrameDraft(selectedShot.id, frameType, getFramePromptFallback(selectedShot, frameType)).prompt"
+                :min-rows="2"
+                :max-rows="3"
+                :asset-index="promptAssetIndex"
+                :placeholder="t('workbench.field.frame_prompt')"
+                @asset-click="handlePromptAssetClick"
+              />
+              <div class="text-[11px] text-zinc-500">{{ t('workbench.prompt_ref_hint') }}</div>
+              <n-input
+                v-model:value="getFrameDraft(selectedShot.id, frameType, getFramePromptFallback(selectedShot, frameType)).inputImages"
+                type="textarea"
+                :autosize="{ minRows: 2, maxRows: 3 }"
+                :placeholder="t('workbench.field.input_images_multiline')"
+              />
+              <div class="flex gap-2">
+                <n-button size="small" @click="handleUploadFrame(selectedShot.id, frameType)">{{ t('btn.upload') }}</n-button>
+                <n-button size="small" secondary @click="handleGenerateFrame(selectedShot.id, frameType)">{{ t('btn.generate') }}</n-button>
+              </div>
+            </article>
+          </template>
+        </section>
+
         <section class="panel-surface p-3 space-y-2">
           <h2 class="panel-title">{{ t('workbench.take_inspector') }}</h2>
           <div class="flex items-center justify-between gap-2">
@@ -525,6 +556,11 @@ const projectTitle = computed(() => {
 });
 
 const filteredCatalogs = computed(() => (workspace.assetCatalogs || []).filter((item) => item.asset_type === assetTab.value));
+const assetStageHint = computed(() => (
+  assetTab.value === 'style'
+    ? t('workbench.asset.style_hint')
+    : t('workbench.asset.stage_hint')
+));
 const promptAssetIndex = computed(() => {
   const index = {};
   (workspace.assetCatalogs || []).forEach((catalog) => {
@@ -571,6 +607,13 @@ const videoBindingDetail = computed(() => (
     : t('workbench.binding.video.missing')
 ));
 const largeAssetListEnabled = computed(() => filteredCatalogs.value.length > 30);
+const selectedShotLabel = computed(() => {
+  if (!selectedShot.value) return '';
+  return selectedShot.value.shot_no || t('shot.default_title', { id: selectedShot.value.id });
+});
+const selectedFrameTypes = computed(() => (
+  selectedShot.value?.needs_end_frame !== false ? ['start', 'end'] : ['start']
+));
 
 function getRefLabel(key) {
   return t(`ref.${key}`);
@@ -960,6 +1003,8 @@ async function handleDecompose() {
     }
     const settingsSnapshot = JSON.parse(JSON.stringify(appSettings.settings || {}));
     await workspace.decomposeStoryboard(settingsSnapshot);
+    panelMode.value = 'assets';
+    assetTab.value = 'character';
     appMessage.success(t('msg.decompose_done'));
   } catch (err) {
     appMessage.error(String(err?.message || err || t('msg.decompose_failed')));
@@ -1126,6 +1171,7 @@ watch(
     workspace.stopPolling();
     if (isV2.value) return;
     await workspace.fetchWorkspace(Number(id), { preserveSelection: false });
+    panelMode.value = workspace.storyboards.length === 0 ? 'breakdown' : 'workbench';
     workspace.startPolling();
     perfEnd('project.open.view', perfToken, {
       projectId: Number(id),
