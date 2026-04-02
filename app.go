@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"seedance-client/config"
@@ -18,6 +22,8 @@ import (
 	"github.com/google/uuid"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"gorm.io/gorm"
+
+	_ "image/png"
 )
 
 // App struct holds application state
@@ -27,6 +33,19 @@ type App struct {
 }
 
 const eventTakeUpdated = "spark:take-updated"
+
+const (
+	maxFrameImageDimension = 1536
+	maxFrameImageBytes     = 5 * 1024 * 1024
+)
+
+type encodedImageCacheEntry struct {
+	ModTimeUnixNano int64
+	Size            int64
+	DataURL         string
+}
+
+var encodedImageCache sync.Map
 
 const (
 	settingLegacyArkAPIKey     = "ark_api_key"
@@ -926,15 +945,16 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 	models.DB.Save(&take)
 
 	var firstFrameURL, lastFrameURL string
+	encodedFrames := map[string]string{}
 	if take.FirstFramePath != "" {
-		b64, err := imageToBase64(take.FirstFramePath)
+		b64, err := encodeTakeFrameImage(take.FirstFramePath, encodedFrames)
 		if err != nil {
 			return nil, fmt.Errorf("处理首帧失败：%w", err)
 		}
 		firstFrameURL = b64
 	}
 	if take.LastFramePath != "" {
-		b64, err := imageToBase64(take.LastFramePath)
+		b64, err := encodeTakeFrameImage(take.LastFramePath, encodedFrames)
 		if err != nil {
 			return nil, fmt.Errorf("处理尾帧失败：%w", err)
 		}
@@ -1286,28 +1306,134 @@ func (a *App) CopyToUploads(srcPath string) (string, error) {
 // Helper Functions
 // ============================================================
 
+func encodeTakeFrameImage(path string, cache map[string]string) (string, error) {
+	if cached, ok := cache[path]; ok {
+		return cached, nil
+	}
+
+	encoded, err := imageToBase64(path)
+	if err != nil {
+		return "", err
+	}
+
+	cache[path] = encoded
+	return encoded, nil
+}
+
 func imageToBase64(path string) (string, error) {
 	// Resolve relative path to absolute in data directory
 	absPath := config.ToAbsolutePath(path)
-	file, err := os.Open(absPath)
+	info, err := os.Stat(absPath)
 	if err != nil {
 		return "", fmt.Errorf("打开图片失败：%w", err)
 	}
-	defer file.Close()
 
-	bytes, err := io.ReadAll(file)
+	cacheKey := absPath
+	if cached, ok := encodedImageCache.Load(cacheKey); ok {
+		entry := cached.(encodedImageCacheEntry)
+		if entry.ModTimeUnixNano == info.ModTime().UnixNano() && entry.Size == info.Size() {
+			return entry.DataURL, nil
+		}
+	}
+
+	bytes, err := os.ReadFile(absPath)
 	if err != nil {
 		return "", fmt.Errorf("读取图片失败：%w", err)
 	}
 
-	mimeType := "image/png"
-	lower := strings.ToLower(path)
-	if strings.HasSuffix(lower, ".jpg") || strings.HasSuffix(lower, ".jpeg") {
-		mimeType = "image/jpeg"
+	dataURL, err := buildImageDataURL(path, bytes)
+	if err != nil {
+		return "", err
 	}
 
-	b64 := base64.StdEncoding.EncodeToString(bytes)
-	return fmt.Sprintf("data:%s;base64,%s", mimeType, b64), nil
+	encodedImageCache.Store(cacheKey, encodedImageCacheEntry{
+		ModTimeUnixNano: info.ModTime().UnixNano(),
+		Size:            info.Size(),
+		DataURL:         dataURL,
+	})
+	return dataURL, nil
+}
+
+func buildImageDataURL(path string, raw []byte) (string, error) {
+	mimeType := detectImageMimeType(path)
+
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
+	if cfgErr != nil && len(raw) > maxFrameImageBytes {
+		return "", fmt.Errorf("图片过大且无法解析，请先压缩后重试")
+	}
+	needsNormalize := cfgErr == nil && (cfg.Width > maxFrameImageDimension || cfg.Height > maxFrameImageDimension || len(raw) > maxFrameImageBytes)
+
+	if !needsNormalize {
+		b64 := base64.StdEncoding.EncodeToString(raw)
+		return fmt.Sprintf("data:%s;base64,%s", mimeType, b64), nil
+	}
+
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return "", fmt.Errorf("解析图片失败：%w", err)
+	}
+
+	targetWidth, targetHeight := fitImageDimensions(img.Bounds().Dx(), img.Bounds().Dy(), maxFrameImageDimension)
+	if targetWidth <= 0 || targetHeight <= 0 {
+		return "", fmt.Errorf("图片尺寸非法")
+	}
+
+	processed := resizeImageNearest(img, targetWidth, targetHeight)
+	buffer := bytes.NewBuffer(nil)
+	if err := jpeg.Encode(buffer, processed, &jpeg.Options{Quality: 85}); err != nil {
+		return "", fmt.Errorf("压缩图片失败：%w", err)
+	}
+
+	b64 := base64.StdEncoding.EncodeToString(buffer.Bytes())
+	return fmt.Sprintf("data:image/jpeg;base64,%s", b64), nil
+}
+
+func detectImageMimeType(path string) string {
+	mimeType := "image/png"
+	lower := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		mimeType = "image/jpeg"
+	case strings.HasSuffix(lower, ".png"):
+		mimeType = "image/png"
+	}
+	return mimeType
+}
+
+func fitImageDimensions(width, height, maxDimension int) (int, int) {
+	if width <= 0 || height <= 0 {
+		return 0, 0
+	}
+
+	if width <= maxDimension && height <= maxDimension {
+		return width, height
+	}
+
+	if width >= height {
+		return maxDimension, max(1, maxDimension*height/width)
+	}
+	return max(1, maxDimension*width/height), maxDimension
+}
+
+func resizeImageNearest(src image.Image, width, height int) image.Image {
+	if src.Bounds().Dx() == width && src.Bounds().Dy() == height {
+		return src
+	}
+
+	dst := image.NewRGBA(image.Rect(0, 0, width, height))
+	srcBounds := src.Bounds()
+	srcWidth := srcBounds.Dx()
+	srcHeight := srcBounds.Dy()
+
+	for y := 0; y < height; y++ {
+		srcY := srcBounds.Min.Y + (y * srcHeight / height)
+		for x := 0; x < width; x++ {
+			srcX := srcBounds.Min.X + (x * srcWidth / width)
+			dst.Set(x, y, src.At(srcX, srcY))
+		}
+	}
+
+	return dst
 }
 
 func ensureDir(dir string) {
