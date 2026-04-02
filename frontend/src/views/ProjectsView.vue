@@ -18,7 +18,10 @@
               </n-space>
             </n-radio-group>
           </div>
-          <n-select v-model:value="draft.ratio" :options="ratioOptions" class="w-28" />
+          <div class="rounded border border-zinc-800 bg-zinc-900/70 px-3 py-2">
+            <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-zinc-500">{{ t('projects.ratio') }}</div>
+            <n-select v-model:value="draft.ratio" :options="ratioOptions" class="w-28" />
+          </div>
           <n-button type="primary" @click="createProject">{{ t('projects.create.btn') }}</n-button>
         </div>
       </div>
