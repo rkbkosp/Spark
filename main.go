@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -80,8 +81,25 @@ func (h *FileHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Resolve to absolute path in the data directory
 		absPath := config.ToAbsolutePath(relPath)
 
-		if _, err := os.Stat(absPath); err == nil {
-			http.ServeFile(w, r, absPath)
+		file, err := os.Open(absPath)
+		if err == nil {
+			defer file.Close()
+
+			info, statErr := file.Stat()
+			if statErr != nil || info.IsDir() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+
+			etag := fmt.Sprintf(`W/"%x-%x"`, info.Size(), info.ModTime().UnixNano())
+			w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+			w.Header().Set("ETag", etag)
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+
+			http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 			return
 		}
 	}
