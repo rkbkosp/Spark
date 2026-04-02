@@ -78,12 +78,15 @@
 <script setup>
 import { RouterLink } from 'vue-router';
 import { onMounted, reactive, ref } from 'vue';
-import { NButton, NInput, NRadio, NRadioGroup, NSelect, NSpace } from 'naive-ui';
+import { NButton, NInput, NRadio, NRadioGroup, NSelect, NSpace, useDialog, useMessage } from 'naive-ui';
+import { confirmAction } from '@/confirm.js';
 import { getLocaleTag, t } from '@/i18n.js';
 
 const projects = ref([]);
 const stats = ref({});
 const error = ref('');
+const dialog = useDialog();
+const message = useMessage();
 
 const draft = reactive({
   name: '',
@@ -153,12 +156,19 @@ async function createProject() {
 }
 
 async function removeProject(id) {
-  if (!window.confirm(t('projects.delete_confirm'))) return;
+  const confirmed = await confirmAction(dialog, {
+    title: t('btn.delete'),
+    content: t('projects.delete_confirm'),
+    positiveText: t('btn.delete'),
+    negativeText: t('btn.cancel'),
+  });
+  if (!confirmed) return;
 
   error.value = '';
   try {
     await window.go.main.App.DeleteProject(id);
     await loadProjects();
+    message.success(t('msg.project_deleted'));
   } catch (err) {
     error.value = String(err?.message || err || t('projects.delete_failed'));
   }

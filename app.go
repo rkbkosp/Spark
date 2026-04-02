@@ -184,17 +184,53 @@ func (a *App) DeleteProject(id uint) error {
 	if id == 0 {
 		return fmt.Errorf("项目 ID 不能为空")
 	}
-	var p models.Project
-	if err := models.DB.First(&p, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("项目不存在")
+	return models.DB.Transaction(func(tx *gorm.DB) error {
+		var p models.Project
+		if err := tx.First(&p, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("项目不存在")
+			}
+			return fmt.Errorf("查询项目失败：%w", err)
 		}
-		return fmt.Errorf("查询项目失败：%w", err)
-	}
-	if err := models.DB.Delete(&p).Error; err != nil {
-		return fmt.Errorf("删除项目失败：%w", err)
-	}
-	return nil
+
+		var storyboardIDs []uint
+		if err := tx.Model(&models.Storyboard{}).
+			Where("project_id = ?", id).
+			Pluck("id", &storyboardIDs).Error; err != nil {
+			return fmt.Errorf("查询项目分镜失败：%w", err)
+		}
+		if len(storyboardIDs) > 0 {
+			if err := tx.Where("storyboard_id IN ?", storyboardIDs).Delete(&models.ShotFrameVersion{}).Error; err != nil {
+				return fmt.Errorf("删除分镜帧失败：%w", err)
+			}
+			if err := tx.Where("storyboard_id IN ?", storyboardIDs).Delete(&models.Take{}).Error; err != nil {
+				return fmt.Errorf("删除项目 Take 失败：%w", err)
+			}
+		}
+
+		var catalogIDs []uint
+		if err := tx.Model(&models.AssetCatalog{}).
+			Where("project_id = ?", id).
+			Pluck("id", &catalogIDs).Error; err != nil {
+			return fmt.Errorf("查询项目资产失败：%w", err)
+		}
+		if len(catalogIDs) > 0 {
+			if err := tx.Where("catalog_id IN ?", catalogIDs).Delete(&models.AssetVersion{}).Error; err != nil {
+				return fmt.Errorf("删除资产版本失败：%w", err)
+			}
+		}
+
+		if err := tx.Where("project_id = ?", id).Delete(&models.Storyboard{}).Error; err != nil {
+			return fmt.Errorf("删除项目分镜失败：%w", err)
+		}
+		if err := tx.Where("project_id = ?", id).Delete(&models.AssetCatalog{}).Error; err != nil {
+			return fmt.Errorf("删除项目资产失败：%w", err)
+		}
+		if err := tx.Delete(&p).Error; err != nil {
+			return fmt.Errorf("删除项目失败：%w", err)
+		}
+		return nil
+	})
 }
 
 // ============================================================

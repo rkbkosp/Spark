@@ -1,7 +1,8 @@
 <template>
   <n-config-provider :theme="darkTheme" :theme-overrides="themeOverrides">
     <n-message-provider>
-      <div class="h-full">
+      <n-dialog-provider>
+        <div class="h-full">
         <RouterView />
 
         <button
@@ -28,7 +29,8 @@
             </div>
           </n-drawer-content>
         </n-drawer>
-      </div>
+        </div>
+      </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
@@ -39,6 +41,7 @@ import { RouterView } from 'vue-router';
 import {
   NButton,
   NConfigProvider,
+  NDialogProvider,
   createDiscreteApi,
   darkTheme,
   NDrawer,

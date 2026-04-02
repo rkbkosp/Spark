@@ -165,6 +165,7 @@ export const i18nData = {
     'take.default_title': 'Take #{id}',
 
     'msg.shot_created': 'Shot created',
+    'msg.project_deleted': 'Project deleted',
     'msg.shot_create_failed': 'Failed to create shot',
     'msg.shot_saved': 'Shot saved',
     'msg.save_failed': 'Save failed',
@@ -390,6 +391,7 @@ export const i18nData = {
     'take.default_title': 'Take #{id}',
 
     'msg.shot_created': '已新建分镜',
+    'msg.project_deleted': '项目已删除',
     'msg.shot_create_failed': '新建分镜失败',
     'msg.shot_saved': '分镜已保存',
     'msg.save_failed': '保存失败',

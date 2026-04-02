@@ -253,6 +253,7 @@ import {
   NTabPane,
   NTabs,
   NTag,
+  useDialog,
   useMessage,
 } from 'naive-ui';
 import MainLayout from '@/layouts/MainLayout.vue';
@@ -260,11 +261,13 @@ import ShotCard from '@/components/Board/ShotCard.vue';
 import StageMonitor from '@/components/Player/StageMonitor.vue';
 import TimelineTrack from '@/components/Timeline/TimelineTrack.vue';
 import LegacyStoryboardV2Bridge from '@/components/LegacyStoryboardV2Bridge.vue';
+import { confirmAction } from '@/confirm.js';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { t, translateStatus } from '@/i18n.js';
 
 const route = useRoute();
 const workspace = useWorkspaceStore();
+const dialog = useDialog();
 const message = useMessage();
 
 const panelMode = ref('workbench');
@@ -456,7 +459,13 @@ async function handleSaveShot() {
 
 async function handleDeleteShot() {
   if (!selectedShot.value) return;
-  if (!window.confirm(t('confirm.delete_shot'))) return;
+  const confirmed = await confirmAction(dialog, {
+    title: t('btn.delete'),
+    content: t('confirm.delete_shot'),
+    positiveText: t('btn.delete'),
+    negativeText: t('btn.cancel'),
+  });
+  if (!confirmed) return;
   try {
     await workspace.deleteShot(selectedShot.value.id);
     message.success(t('msg.shot_deleted'));
