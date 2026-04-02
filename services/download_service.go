@@ -65,7 +65,7 @@ func DownloadTakeAssets(take *models.Take) error {
 
 	// Mark as downloading
 	take.DownloadStatus = "downloading"
-	models.DB.Save(take)
+	models.DB.Model(take).Update("download_status", take.DownloadStatus)
 	emitTakeUpdated(take.ID)
 
 	// Download video
@@ -73,7 +73,7 @@ func DownloadTakeAssets(take *models.Take) error {
 		localPath, err := DownloadAsset(take.VideoURL, ".mp4")
 		if err != nil {
 			take.DownloadStatus = "failed"
-			models.DB.Save(take)
+			models.DB.Model(take).Update("download_status", take.DownloadStatus)
 			emitTakeUpdated(take.ID)
 			return fmt.Errorf("video download failed: %w", err)
 		}
@@ -92,7 +92,14 @@ func DownloadTakeAssets(take *models.Take) error {
 	}
 
 	take.DownloadStatus = "completed"
-	models.DB.Save(take)
+	updates := map[string]interface{}{
+		"download_status":  take.DownloadStatus,
+		"local_video_path": take.LocalVideoPath,
+	}
+	if take.LocalLastFramePath != "" {
+		updates["local_last_frame_path"] = take.LocalLastFramePath
+	}
+	models.DB.Model(take).Updates(updates)
 	emitTakeUpdated(take.ID)
 	return nil
 }

@@ -919,6 +919,8 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 	if err := models.DB.First(&take, id).Error; err != nil {
 		return nil, fmt.Errorf("take not found")
 	}
+	originalFirstFramePath := take.FirstFramePath
+	originalLastFramePath := take.LastFramePath
 
 	// Resolve storyboard metadata for prompt composition and frame fallback.
 	var storyboard models.Storyboard
@@ -942,7 +944,12 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 		}
 	}
 	// Persist frame fallbacks on this take so users can inspect and reuse them.
-	models.DB.Save(&take)
+	if take.FirstFramePath != originalFirstFramePath || take.LastFramePath != originalLastFramePath {
+		models.DB.Model(&take).Updates(map[string]interface{}{
+			"first_frame_path": take.FirstFramePath,
+			"last_frame_path":  take.LastFramePath,
+		})
+	}
 
 	var firstFrameURL, lastFrameURL string
 	encodedFrames := map[string]string{}
@@ -982,14 +989,17 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 	)
 	if err != nil {
 		take.Status = "Failed"
-		models.DB.Save(&take)
+		models.DB.Model(&take).Update("status", take.Status)
 		a.emitTakeUpdated(take.ID)
 		return nil, fmt.Errorf("提交生成任务失败：%v（请检查 API Key/网络/模型是否可用）", err)
 	}
 
 	take.TaskID = taskID
 	take.Status = "Running"
-	models.DB.Save(&take)
+	models.DB.Model(&take).Updates(map[string]interface{}{
+		"task_id": take.TaskID,
+		"status":  take.Status,
+	})
 	a.emitTakeUpdated(take.ID)
 
 	return map[string]interface{}{
@@ -1016,6 +1026,7 @@ func (a *App) GetTakeStatus(id uint) (*TakeStatusResult, error) {
 		}
 		return nil, fmt.Errorf("加载 Take 失败：%w", err)
 	}
+	original := take
 
 	if take.TaskID == "" {
 		return &TakeStatusResult{Status: take.Status}, nil
@@ -1030,49 +1041,67 @@ func (a *App) GetTakeStatus(id uint) (*TakeStatusResult, error) {
 		}
 	}
 
-	videoClient := a.volcService.BuildClient(a.getVideoAPIKey())
-	resp, err := a.volcService.GetTaskStatusWithClient(videoClient, take.TaskID)
-	if err != nil {
-		return &TakeStatusResult{
-			Status:       take.Status,
-			PollInterval: pollInterval,
-		}, nil
-	}
+	needsDownloadTrigger := false
+	if !strings.EqualFold(take.Status, "Succeeded") && !strings.EqualFold(take.Status, "Failed") {
+		videoClient := a.volcService.BuildClient(a.getVideoAPIKey())
+		resp, err := a.volcService.GetTaskStatusWithClient(videoClient, take.TaskID)
+		if err != nil {
+			return &TakeStatusResult{
+				Status:       take.Status,
+				PollInterval: pollInterval,
+			}, nil
+		}
 
-	previousStatus := take.Status
-	if resp.Status != "" {
-		switch strings.ToLower(resp.Status) {
-		case "succeeded":
-			take.Status = "Succeeded"
-		case "failed":
-			take.Status = "Failed"
-		case "running":
-			take.Status = "Running"
-		case "queued":
-			take.Status = "Queued"
-		default:
-			take.Status = resp.Status
+		previousStatus := take.Status
+		if resp.Status != "" {
+			switch strings.ToLower(resp.Status) {
+			case "succeeded":
+				take.Status = "Succeeded"
+			case "failed":
+				take.Status = "Failed"
+			case "running":
+				take.Status = "Running"
+			case "queued":
+				take.Status = "Queued"
+			default:
+				take.Status = resp.Status
+			}
+		}
+
+		if take.Status == "Succeeded" {
+			if resp.Content.VideoURL != "" {
+				take.VideoURL = resp.Content.VideoURL
+			}
+			if resp.Content.LastFrameURL != "" {
+				take.LastFrameURL = resp.Content.LastFrameURL
+			}
+			take.TokenUsage = resp.Usage.CompletionTokens
+
+			if previousStatus != "Succeeded" && take.DownloadStatus != "completed" {
+				take.DownloadStatus = "pending"
+				needsDownloadTrigger = true
+			}
 		}
 	}
 
-	if take.Status == "Succeeded" {
-		if resp.Content.VideoURL != "" {
-			take.VideoURL = resp.Content.VideoURL
-		}
-		if resp.Content.LastFrameURL != "" {
-			take.LastFrameURL = resp.Content.LastFrameURL
-		}
-		take.TokenUsage = resp.Usage.CompletionTokens
-
-		if previousStatus != "Succeeded" && take.DownloadStatus != "completed" {
-			take.DownloadStatus = "pending"
-			models.DB.Save(&take)
-			services.DownloadTakeAssetsAsync(take.ID)
-		}
+	if take.Status != original.Status ||
+		take.VideoURL != original.VideoURL ||
+		take.LastFrameURL != original.LastFrameURL ||
+		take.TokenUsage != original.TokenUsage ||
+		take.DownloadStatus != original.DownloadStatus {
+		models.DB.Model(&take).Updates(map[string]interface{}{
+			"status":          take.Status,
+			"video_url":       take.VideoURL,
+			"last_frame_url":  take.LastFrameURL,
+			"token_usage":     take.TokenUsage,
+			"download_status": take.DownloadStatus,
+		})
+		a.emitTakeUpdated(take.ID)
 	}
 
-	models.DB.Save(&take)
-	a.emitTakeUpdated(take.ID)
+	if needsDownloadTrigger {
+		services.DownloadTakeAssetsAsync(take.ID)
+	}
 
 	return &TakeStatusResult{
 		Status:         take.Status,
