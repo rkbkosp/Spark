@@ -156,6 +156,37 @@ export function setupTaskNotifications() {
   void ensureNotificationsReady();
 }
 
+async function sendBackgroundNotification(options = {}) {
+  bindFocusListeners();
+  if (appFocused) {
+    return false;
+  }
+
+  const body = String(options.body || '').trim();
+  if (!body) {
+    return false;
+  }
+
+  const permitted = await ensureNotificationPermission();
+  if (!permitted) {
+    return false;
+  }
+
+  try {
+    await SendNotification({
+      id: options.id || `spark-notify-${Date.now()}`,
+      title: options.title || t('notify.title'),
+      subtitle: options.subtitle || undefined,
+      body,
+      data: options.data || {},
+    });
+    return true;
+  } catch (err) {
+    console.warn('[notify] send failed', err);
+    return false;
+  }
+}
+
 export async function cleanupTaskNotifications() {
   if (listenersBound && typeof window !== 'undefined' && typeof document !== 'undefined') {
     window.removeEventListener('focus', handleFocusChange);
@@ -203,27 +234,17 @@ export async function maybeNotifyTakeStatusChange(previousTake, nextTake, contex
   }
 
   handledTerminalStates.set(takeId, nextSignature);
-  if (appFocused) {
-    return;
-  }
+  await sendBackgroundNotification({
+    id: `spark-take-${takeId}-${Date.now()}`,
+    subtitle: context.projectName || undefined,
+    body: buildNotificationBody(nextTake),
+    data: {
+      takeId,
+      storyboardId: Number(nextTake?.storyboard_id || 0),
+    },
+  });
+}
 
-  const permitted = await ensureNotificationPermission();
-  if (!permitted) {
-    return;
-  }
-
-  try {
-    await SendNotification({
-      id: `spark-take-${takeId}-${Date.now()}`,
-      title: t('notify.title'),
-      subtitle: context.projectName || undefined,
-      body: buildNotificationBody(nextTake),
-      data: {
-        takeId,
-        storyboardId: Number(nextTake?.storyboard_id || 0),
-      },
-    });
-  } catch (err) {
-    console.warn('[notify] send failed', err);
-  }
+export async function notifyBackgroundAction(options = {}) {
+  return sendBackgroundNotification(options);
 }

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { t } from '@/i18n.js';
-import { maybeNotifyTakeStatusChange } from '@/taskNotifications.js';
+import { maybeNotifyTakeStatusChange, notifyBackgroundAction } from '@/taskNotifications.js';
 import { EventsOff, EventsOn } from '../../wailsjs/runtime/runtime.js';
 import { perfEnd, perfStart } from '@/perf.js';
 
@@ -26,6 +26,25 @@ function pickActiveTake(shot) {
     if (takes[index]?.is_good) return takes[index];
   }
   return takes[takes.length - 1] || null;
+}
+
+function formatProjectName(project) {
+  const projectName = String(project?.name || '').trim();
+  return projectName || t('notify.project.fallback');
+}
+
+function formatAssetLabel(catalog) {
+  const assetName = String(catalog?.name || '').trim();
+  const assetCode = String(catalog?.asset_code || '').trim();
+  return assetName || assetCode || t('catalog.frames');
+}
+
+function formatShotLabel(shot) {
+  const shotNo = String(shot?.shot_no || '').trim();
+  if (shotNo) {
+    return shotNo;
+  }
+  return t('shot.default_title', { id: shot?.id || '-' });
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -287,16 +306,39 @@ export const useWorkspaceStore = defineStore('workspace', {
       const sourceText = (this.decomposeText || '').trim();
       if (!sourceText) throw new Error(t('workspace.source_required'));
       const perfToken = perfStart();
+      const projectName = formatProjectName(this.project);
 
-      await window.go.main.App.DecomposeStoryboardWithLLM({
-        project_id: this.projectId,
-        source_text: sourceText,
-        replace_existing: !!this.replaceExistingOnDecompose,
-      });
-      await this.refreshWorkspace(false);
-      perfEnd('storyboard.decompose', perfToken, {
-        projectId: this.projectId,
-      });
+      try {
+        await window.go.main.App.DecomposeStoryboardWithLLM({
+          project_id: this.projectId,
+          source_text: sourceText,
+          replace_existing: !!this.replaceExistingOnDecompose,
+        });
+        await this.refreshWorkspace(false);
+        perfEnd('storyboard.decompose', perfToken, {
+          projectId: this.projectId,
+        });
+        void notifyBackgroundAction({
+          id: `spark-decompose-success-${this.projectId}-${Date.now()}`,
+          subtitle: projectName,
+          body: t('notify.decompose.ready', { project: projectName }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            type: 'decompose',
+          },
+        });
+      } catch (err) {
+        void notifyBackgroundAction({
+          id: `spark-decompose-failed-${this.projectId}-${Date.now()}`,
+          subtitle: projectName,
+          body: t('notify.decompose.failed', { project: projectName }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            type: 'decompose',
+          },
+        });
+        throw err;
+      }
     },
 
     async createShot(afterStoryboardId = 0) {
@@ -348,13 +390,41 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async generateAssetImage(catalogId, prompt, inputImages = []) {
-      await window.go.main.App.GenerateAssetImage({
-        catalog_id: Number(catalogId),
-        model_id: this.imageModelDefault,
-        prompt: prompt || '',
-        input_images: inputImages,
-      });
-      await this.refreshWorkspace(true);
+      const catalog = this.catalogById[Number(catalogId)];
+      const assetLabel = formatAssetLabel(catalog);
+      const projectName = formatProjectName(this.project);
+
+      try {
+        await window.go.main.App.GenerateAssetImage({
+          catalog_id: Number(catalogId),
+          model_id: this.imageModelDefault,
+          prompt: prompt || '',
+          input_images: inputImages,
+        });
+        await this.refreshWorkspace(true);
+        void notifyBackgroundAction({
+          id: `spark-asset-image-success-${catalogId}-${Date.now()}`,
+          subtitle: projectName,
+          body: t('notify.image.asset.ready', { asset: assetLabel }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            catalogId: Number(catalogId || 0),
+            type: 'asset-image',
+          },
+        });
+      } catch (err) {
+        void notifyBackgroundAction({
+          id: `spark-asset-image-failed-${catalogId}-${Date.now()}`,
+          subtitle: projectName,
+          body: t('notify.image.asset.failed', { asset: assetLabel }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            catalogId: Number(catalogId || 0),
+            type: 'asset-image',
+          },
+        });
+        throw err;
+      }
     },
 
     async toggleAssetVersionGood(versionId) {
@@ -371,14 +441,53 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async generateShotFrame(storyboardId, frameType, prompt, inputImages = []) {
-      await window.go.main.App.GenerateShotFrame({
-        storyboard_id: Number(storyboardId),
-        frame_type: frameType,
-        model_id: this.imageModelDefault,
-        prompt: prompt || '',
-        input_images: inputImages,
-      });
-      await this.refreshWorkspace(true);
+      const shot = this.storyboardById[Number(storyboardId)];
+      const shotLabel = formatShotLabel(shot);
+      const projectName = formatProjectName(this.project);
+      const frameLabelKey = frameType === 'end'
+        ? {
+            ready: 'notify.image.frame.end.ready',
+            failed: 'notify.image.frame.end.failed',
+          }
+        : {
+            ready: 'notify.image.frame.start.ready',
+            failed: 'notify.image.frame.start.failed',
+          };
+
+      try {
+        await window.go.main.App.GenerateShotFrame({
+          storyboard_id: Number(storyboardId),
+          frame_type: frameType,
+          model_id: this.imageModelDefault,
+          prompt: prompt || '',
+          input_images: inputImages,
+        });
+        await this.refreshWorkspace(true);
+        void notifyBackgroundAction({
+          id: `spark-shot-frame-success-${storyboardId}-${frameType}-${Date.now()}`,
+          subtitle: projectName,
+          body: t(frameLabelKey.ready, { shot: shotLabel }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            storyboardId: Number(storyboardId || 0),
+            frameType,
+            type: 'shot-frame',
+          },
+        });
+      } catch (err) {
+        void notifyBackgroundAction({
+          id: `spark-shot-frame-failed-${storyboardId}-${frameType}-${Date.now()}`,
+          subtitle: projectName,
+          body: t(frameLabelKey.failed, { shot: shotLabel }),
+          data: {
+            projectId: Number(this.projectId || 0),
+            storyboardId: Number(storyboardId || 0),
+            frameType,
+            type: 'shot-frame',
+          },
+        });
+        throw err;
+      }
     },
 
     async toggleShotFrameGood(versionId) {
