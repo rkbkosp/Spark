@@ -2180,15 +2180,55 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 	userPrompt := "请将以下分镜需求转换为结构化数据：\n\n" + sourceText
 	raw, err := a.requestDecomposeLLM(provider, apiKey, baseURL, modelID, systemPrompt, userPrompt, schema)
 	if err != nil {
-		return nil, err
+		if provider != "openai_compatible" {
+			return nil, err
+		}
+		fallbackRaw, fallbackErr := requestWithOpenAICompatiblePlainJSON(
+			apiKey,
+			baseURL,
+			modelID,
+			buildOpenAICompatibleFallbackSystemPrompt(systemPrompt, schema),
+			userPrompt,
+		)
+		if fallbackErr != nil {
+			return nil, fmt.Errorf("%v；OpenAI Compatible 已尝试回退普通 JSON 输出，但仍失败：%w", err, fallbackErr)
+		}
+		raw = fallbackRaw
 	}
 	raw = stripMarkdownJSONFence(raw)
 
 	var decoded llmDecomposeResponse
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return nil, fmt.Errorf("invalid llm json output: %w", err)
+		if provider != "openai_compatible" {
+			return nil, fmt.Errorf("invalid llm json output: %w", err)
+		}
+		fallbackRaw, fallbackErr := requestWithOpenAICompatiblePlainJSON(
+			apiKey,
+			baseURL,
+			modelID,
+			buildOpenAICompatibleFallbackSystemPrompt(systemPrompt, schema),
+			userPrompt,
+		)
+		if fallbackErr != nil {
+			return nil, fmt.Errorf("invalid llm json output: %w；OpenAI Compatible 回退普通 JSON 输出失败：%v", err, fallbackErr)
+		}
+		fallbackRaw = stripMarkdownJSONFence(fallbackRaw)
+		if err2 := json.Unmarshal([]byte(fallbackRaw), &decoded); err2 != nil {
+			return nil, fmt.Errorf("invalid llm json output after fallback: %w", err2)
+		}
 	}
 	return &decoded, nil
+}
+
+func buildOpenAICompatibleFallbackSystemPrompt(basePrompt string, schema map[string]interface{}) string {
+	schemaBytes, err := json.Marshal(schema)
+	if err != nil {
+		return basePrompt + "\n补充要求：不要输出 Markdown 代码块、解释或额外文字，只返回一个合法 JSON 对象。"
+	}
+	return basePrompt +
+		"\n补充要求：当前不能使用 response_format 约束。你必须只返回一个合法 JSON 对象，不要输出 Markdown 代码块、解释或任何额外文字。" +
+		"\n请严格遵守以下 JSON Schema：" +
+		"\n" + string(schemaBytes)
 }
 
 func (a *App) resolveStoryboardDecomposeConfig(params DecomposeStoryboardParams) (*resolvedLLMConfig, error) {
@@ -2635,7 +2675,7 @@ func requestWithOpenAICompatible(apiKey string, baseURL string, modelID string, 
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	httpClient := &http.Client{Timeout: 120 * time.Second}
+	httpClient := &http.Client{Timeout: 300 * time.Second}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（OpenAI Compatible, model=%s）：%w", modelID, err)
@@ -2710,6 +2750,105 @@ func requestWithOpenAICompatible(apiKey string, baseURL string, modelID string, 
 	}
 
 	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible, model=%s）", modelID)
+}
+
+func requestWithOpenAICompatiblePlainJSON(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string) (string, error) {
+	type openAIMessage struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	payload := map[string]interface{}{
+		"model": modelID,
+		"messages": []openAIMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		"temperature": 0.2,
+	}
+
+	requestBody, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	httpClient := &http.Client{Timeout: 300 * time.Second}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("[E_LLM_REQUEST] LLM 请求失败（OpenAI Compatible 普通 JSON 回退, model=%s）：%w", modelID, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("读取 LLM 响应失败：%w", err)
+	}
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("解析 OpenAI Compatible 响应失败：%w", err)
+	}
+
+	if resp.StatusCode >= 300 {
+		if errObj, ok := parsed["error"].(map[string]interface{}); ok {
+			if msg, ok := errObj["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				code := "E_PROVIDER_HTTP"
+				switch resp.StatusCode {
+				case 401, 403:
+					code = "E_HTTP_401"
+				case 429:
+					code = "E_HTTP_429"
+				}
+				return "", fmt.Errorf("[%s] 提供方返回错误（HTTP %d）：%s", code, resp.StatusCode, msg)
+			}
+		}
+		code := "E_PROVIDER_HTTP"
+		switch resp.StatusCode {
+		case 401, 403:
+			code = "E_HTTP_401"
+		case 429:
+			code = "E_HTTP_429"
+		}
+		return "", fmt.Errorf("[%s] 提供方返回错误：HTTP %d", code, resp.StatusCode)
+	}
+
+	choices, ok := parsed["choices"].([]interface{})
+	if !ok || len(choices) == 0 {
+		return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible 普通 JSON 回退, model=%s）", modelID)
+	}
+	choice, _ := choices[0].(map[string]interface{})
+	message, _ := choice["message"].(map[string]interface{})
+	contentValue, exists := message["content"]
+	if !exists {
+		return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible 普通 JSON 回退, model=%s）", modelID)
+	}
+
+	if text, ok := contentValue.(string); ok {
+		return strings.TrimSpace(text), nil
+	}
+	if parts, ok := contentValue.([]interface{}); ok {
+		var out strings.Builder
+		for _, p := range parts {
+			partMap, _ := p.(map[string]interface{})
+			if partMap == nil {
+				continue
+			}
+			if t, _ := partMap["type"].(string); t == "text" {
+				if txt, _ := partMap["text"].(string); txt != "" {
+					out.WriteString(txt)
+				}
+			}
+		}
+		result := strings.TrimSpace(out.String())
+		if result != "" {
+			return result, nil
+		}
+	}
+
+	return "", fmt.Errorf("[E_LLM_EMPTY] LLM 返回为空（OpenAI Compatible 普通 JSON 回退, model=%s）", modelID)
 }
 
 func requestWithOpenAICompatiblePlainText(apiKey string, baseURL string, modelID string, systemPrompt string, userPrompt string) (string, error) {
