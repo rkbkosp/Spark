@@ -51,6 +51,17 @@ var characterPromptRequiredMarkers = []string{
 	"画风：",
 }
 
+var scenePromptCharacterTokens = []string{
+	"人物", "角色", "男主", "女主", "男人", "女人", "女孩", "男孩", "少女", "少年", "小孩", "老人",
+	"下颌线", "脖颈", "脸", "面部", "眼睛", "嘴", "嘴唇", "发丝", "头发", "手", "手臂", "肩膀", "背影",
+	"侧头", "回头",
+}
+
+var scenePromptDynamicTokens = []string{
+	"迅速", "缓缓", "突然", "瞬间", "渐渐", "正在", "随后", "之后", "之前", "合盖后", "打开后", "关闭后",
+	"陷入", "亮起", "熄灭", "变暗", "变亮", "移动", "跑", "走", "转身", "摇晃", "闪烁", "飘动", "流动",
+}
+
 type EntityRef struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -1624,7 +1635,7 @@ func normalizeRefs(assetType string, refs []EntityRef, shotIndex int) []EntityRe
 	return out
 }
 
-func validateCharacterPromptStandards(shots []llmDecomposeShot) error {
+func validateAssetPromptStandards(shots []llmDecomposeShot) error {
 	for shotIndex, shot := range shots {
 		for charIndex, ref := range shot.Characters {
 			if err := validateCharacterPromptStandard(ref.Prompt); err != nil {
@@ -1636,6 +1647,18 @@ func validateCharacterPromptStandards(shots []llmDecomposeShot) error {
 					label = fmt.Sprintf("角色%d", charIndex+1)
 				}
 				return fmt.Errorf("第%d镜角色“%s”的 prompt 不符合规范：%w", shotIndex+1, label, err)
+			}
+		}
+		for sceneIndex, ref := range shot.Scenes {
+			if err := validateScenePromptStandard(ref.Prompt); err != nil {
+				label := strings.TrimSpace(ref.Name)
+				if label == "" {
+					label = strings.TrimSpace(ref.ID)
+				}
+				if label == "" {
+					label = fmt.Sprintf("场景%d", sceneIndex+1)
+				}
+				return fmt.Errorf("第%d镜场景“%s”的 prompt 不符合规范：%w", shotIndex+1, label, err)
 			}
 		}
 	}
@@ -1665,6 +1688,31 @@ func validateCharacterPromptStandard(prompt string) error {
 		return fmt.Errorf("必须同时包含正面和背面双视图")
 	}
 	return nil
+}
+
+func validateScenePromptStandard(prompt string) error {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" {
+		return fmt.Errorf("不能为空")
+	}
+	normalized := strings.NewReplacer(":", "：", "\n", "", "\r", "", "\t", "", " ", "").Replace(trimmed)
+
+	if token := firstContainedToken(normalized, scenePromptCharacterTokens); token != "" {
+		return fmt.Errorf("场景 prompt 只能描述静态场景本身，不能包含人物或身体描写，检测到“%s”", token)
+	}
+	if token := firstContainedToken(normalized, scenePromptDynamicTokens); token != "" {
+		return fmt.Errorf("场景 prompt 只能描述固定时刻的静态环境，不能包含动作或时间变化，检测到“%s”", token)
+	}
+	return nil
+}
+
+func firstContainedToken(text string, tokens []string) string {
+	for _, token := range tokens {
+		if token != "" && strings.Contains(text, token) {
+			return token
+		}
+	}
+	return ""
 }
 
 func mergeRefs(a, b []EntityRef) []EntityRef {
@@ -2182,10 +2230,13 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 3) 角色/场景/元素/风格均需包含 id/name/prompt，并且 id/name 要稳定、可复用；
 4) 角色库 prompt 必须严格使用固定写法，按以下顺序输出且不得缺项：人物正面正脸+背面双视图；年龄：...；性别：...；国籍：...；身份：...；外形：...；服装：...；发型：...；气质：...；时代/材质风格：...；画风：...；
 5) 角色库 prompt 必须明确包含人物正面正脸和背面双视图。即使整个剧本的人物设定都是无脸、遮脸、背影或不露正脸，也必须额外生成可用于角色设定图的正脸版本，不能省略正脸；
-6) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
-7) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
-8) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
-9) estimated_duration 仅允许 5 或 10。`
+6) 场景库 prompt 只能描述静态场景本身：空间结构、陈设布局、建筑/室内细节、材质、固定光线状态、氛围；禁止出现人物、身体部位、人物动作、镜头运动、剧情推进、前后状态变化或光线变化过程。像“女孩侧头时的下颌线与脖颈”“合盖后房间迅速陷入黑暗”都不允许；
+7) 特殊元素 prompt 只能描述静态物件/道具本身的外观、材质、结构、摆放状态，不要写人物交互、动作或时间变化；
+8) 风格 prompt 只能描述风格语言本身，用于辅助生成场景参考图和首尾帧，例如媒介、质感、色彩、颗粒、对比、时代审美；不要写具体人物、具体剧情动作或场景事件；
+9) 首帧提示词、尾帧提示词、视频提示词允许使用 @资产id 引用角色/场景/元素/风格，不要把同一资产的长描述反复硬编码；
+10) 若 needs_end_frame=false，则 end_frame_prompt 必须输出空字符串；
+11) 同一场景的不同拍摄角度应视为不同场景，使用不同 id；
+12) estimated_duration 仅允许 5 或 10。`
 
 	schema := map[string]interface{}{
 		"type": "object",
@@ -2276,7 +2327,7 @@ func (a *App) callStoryboardDecomposeLLM(provider string, apiKey string, baseURL
 			return nil, fmt.Errorf("invalid llm json output after fallback: %w", err2)
 		}
 	}
-	if err := validateCharacterPromptStandards(decoded.Shots); err != nil {
+	if err := validateAssetPromptStandards(decoded.Shots); err != nil {
 		return nil, err
 	}
 	return &decoded, nil

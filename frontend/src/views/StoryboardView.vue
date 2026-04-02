@@ -557,9 +557,13 @@ const projectTitle = computed(() => {
 
 const filteredCatalogs = computed(() => (workspace.assetCatalogs || []).filter((item) => item.asset_type === assetTab.value));
 const assetStageHint = computed(() => (
-  assetTab.value === 'style'
-    ? t('workbench.asset.style_hint')
-    : t('workbench.asset.stage_hint')
+  assetTab.value === 'scene'
+    ? t('workbench.asset.scene_hint')
+    : assetTab.value === 'element'
+      ? t('workbench.asset.element_hint')
+      : assetTab.value === 'style'
+        ? t('workbench.asset.style_hint')
+        : t('workbench.asset.stage_hint')
 ));
 const promptAssetIndex = computed(() => {
   const index = {};
