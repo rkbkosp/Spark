@@ -33,7 +33,10 @@ export const useWorkspaceStore = defineStore('workspace', {
     models: [],
     audioSupportedModels: [],
     storyboards: [],
+    storyboardById: {},
     assetCatalogs: [],
+    catalogById: {},
+    takeById: {},
     selectedShotId: null,
     selectedTakeByShot: {},
     loading: false,
@@ -48,15 +51,15 @@ export const useWorkspaceStore = defineStore('workspace', {
 
   getters: {
     selectedShot(state) {
-      return state.storyboards.find((shot) => shot.id === state.selectedShotId) || null;
+      return state.storyboardById[state.selectedShotId] || null;
     },
     selectedTake(state) {
-      const shot = state.storyboards.find((item) => item.id === state.selectedShotId);
+      const shot = state.storyboardById[state.selectedShotId];
       if (!shot) return null;
       const selectedTakeId = state.selectedTakeByShot[shot.id];
       if (selectedTakeId) {
-        const specific = (shot.takes || []).find((take) => take.id === selectedTakeId);
-        if (specific) return specific;
+        const specific = state.takeById[selectedTakeId];
+        if (specific && Number(specific.storyboard_id) === Number(shot.id)) return specific;
       }
       return shot.active_take || shot.takes?.[shot.takes.length - 1] || null;
     },
@@ -83,6 +86,26 @@ export const useWorkspaceStore = defineStore('workspace', {
       };
     },
 
+    rebuildIndexes() {
+      const storyboardById = {};
+      const catalogById = {};
+      const takeById = {};
+
+      (this.storyboards || []).forEach((shot) => {
+        storyboardById[shot.id] = shot;
+        (shot.takes || []).forEach((take) => {
+          takeById[take.id] = take;
+        });
+      });
+
+      (this.assetCatalogs || []).forEach((catalog) => {
+        catalogById[catalog.id] = catalog;
+      });
+
+      this.storyboardById = storyboardById;
+      this.catalogById = catalogById;
+      this.takeById = takeById;
+    },
 
     ensureTakeEvents() {
       if (this.takeEventsBound) return;
@@ -97,22 +120,27 @@ export const useWorkspaceStore = defineStore('workspace', {
       const targetTakeId = Number(takeId);
       if (!targetTakeId) return;
 
-      this.storyboards.forEach((shot) => {
-        const takes = shot.takes || [];
-        const index = takes.findIndex((take) => Number(take.id) === targetTakeId);
-        if (index === -1) return;
+      const existing = this.takeById[targetTakeId];
+      if (!existing) return;
 
-        const updatedTake = { ...takes[index], ...patch };
-        shot.takes.splice(index, 1, updatedTake);
-        shot.active_take = pickActiveTake(shot);
-      });
+      const shot = this.storyboardById[existing.storyboard_id];
+      if (!shot) return;
+
+      const takes = shot.takes || [];
+      const index = takes.findIndex((take) => Number(take.id) === targetTakeId);
+      if (index === -1) return;
+
+      const updatedTake = { ...takes[index], ...patch };
+      shot.takes.splice(index, 1, updatedTake);
+      shot.active_take = pickActiveTake(shot);
+      this.rebuildIndexes();
     },
 
     applyTakeResponse(take) {
       const storyboardId = Number(take?.storyboard_id || 0);
       if (!storyboardId) return;
 
-      const shot = this.storyboards.find((item) => Number(item.id) === storyboardId);
+      const shot = this.storyboardById[storyboardId];
       if (!shot) return;
 
       if (!Array.isArray(shot.takes)) {
@@ -132,6 +160,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
 
       shot.active_take = pickActiveTake(shot);
+      this.rebuildIndexes();
 
       if (!this.selectedTakeByShot[storyboardId] && shot.active_take?.id) {
         this.selectTake(storyboardId, shot.active_take.id);
@@ -145,17 +174,18 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async loadTakeVersions(storyboardId) {
-      const shot = this.storyboards.find((item) => Number(item.id) === Number(storyboardId));
+      const shot = this.storyboardById[Number(storyboardId)];
       if (!shot) return [];
       const takes = await window.go.main.App.ListTakes(Number(storyboardId));
       shot.takes = takes || [];
       shot.take_count = Math.max(Number(shot.take_count || 0), shot.takes.length);
       shot.active_take = pickActiveTake(shot);
+      this.rebuildIndexes();
       return shot.takes;
     },
 
     async loadShotFrameVersions(storyboardId, frameType) {
-      const shot = this.storyboards.find((item) => Number(item.id) === Number(storyboardId));
+      const shot = this.storyboardById[Number(storyboardId)];
       if (!shot) return [];
       const frames = await window.go.main.App.ListShotFrames(Number(storyboardId), frameType);
       if (frameType === 'start') {
@@ -167,16 +197,18 @@ export const useWorkspaceStore = defineStore('workspace', {
         shot.end_frame_count = Math.max(Number(shot.end_frame_count || 0), shot.end_frames.length);
         shot.active_end_frame = shot.end_frames.find((item) => item.is_good) || shot.end_frames[shot.end_frames.length - 1] || null;
       }
+      this.rebuildIndexes();
       return frames || [];
     },
 
     async loadAssetVersions(catalogId) {
-      const catalog = this.assetCatalogs.find((item) => Number(item.id) === Number(catalogId));
+      const catalog = this.catalogById[Number(catalogId)];
       if (!catalog) return [];
       const versions = await window.go.main.App.ListAssetVersions(Number(catalogId));
       catalog.versions = versions || [];
       catalog.version_count = Math.max(Number(catalog.version_count || 0), catalog.versions.length);
       catalog.active = catalog.versions.find((item) => item.is_good) || catalog.versions[catalog.versions.length - 1] || null;
+      this.rebuildIndexes();
       return catalog.versions;
     },
 
@@ -195,6 +227,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.storyboards = ws.storyboards || [];
         this.assetCatalogs = ws.asset_catalogs || [];
         this.imageModelDefault = ws.image_model_default || '';
+        this.rebuildIndexes();
 
         const shotIds = this.storyboards.map((shot) => shot.id);
         if (!preserveSelection || !shotIds.includes(this.selectedShotId)) {
