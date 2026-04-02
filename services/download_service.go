@@ -14,6 +14,18 @@ import (
 	"github.com/google/uuid"
 )
 
+var takeUpdatedEmitter func(uint)
+
+func RegisterTakeUpdatedEmitter(fn func(uint)) {
+	takeUpdatedEmitter = fn
+}
+
+func emitTakeUpdated(takeID uint) {
+	if takeUpdatedEmitter != nil {
+		takeUpdatedEmitter(takeID)
+	}
+}
+
 // ensureDownloadsDir creates the downloads directory if it doesn't exist
 func ensureDownloadsDir() {
 	dir := config.DownloadsDir()
@@ -74,6 +86,7 @@ func DownloadTakeAssets(take *models.Take) error {
 	// Mark as downloading
 	take.DownloadStatus = "downloading"
 	models.DB.Save(take)
+	emitTakeUpdated(take.ID)
 
 	// Download video
 	if take.VideoURL != "" && take.LocalVideoPath == "" {
@@ -81,6 +94,7 @@ func DownloadTakeAssets(take *models.Take) error {
 		if err != nil {
 			take.DownloadStatus = "failed"
 			models.DB.Save(take)
+			emitTakeUpdated(take.ID)
 			return fmt.Errorf("video download failed: %w", err)
 		}
 		take.LocalVideoPath = localPath
@@ -99,6 +113,7 @@ func DownloadTakeAssets(take *models.Take) error {
 
 	take.DownloadStatus = "completed"
 	models.DB.Save(take)
+	emitTakeUpdated(take.ID)
 	return nil
 }
 

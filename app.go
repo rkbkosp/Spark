@@ -26,6 +26,8 @@ type App struct {
 	volcService *services.VolcEngineService
 }
 
+const eventTakeUpdated = "spark:take-updated"
+
 const (
 	settingLegacyArkAPIKey     = "ark_api_key"
 	settingImageArkAPIKey      = "image_ark_api_key"
@@ -121,12 +123,26 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.volcService = services.NewVolcEngineService()
+	services.RegisterTakeUpdatedEmitter(a.emitTakeUpdated)
 
 	// Load saved API key from database
 	apiKey := a.GetSavedAPIKey()
 	if apiKey != "" {
 		a.volcService.SetAPIKey(apiKey)
 	}
+}
+
+func (a *App) emitTakeUpdated(takeID uint) {
+	if a.ctx == nil || takeID == 0 {
+		return
+	}
+
+	var take models.Take
+	if err := models.DB.First(&take, takeID).Error; err != nil {
+		return
+	}
+
+	wailsRuntime.EventsEmit(a.ctx, eventTakeUpdated, takeToResponse(&take))
 }
 
 // ============================================================
@@ -933,12 +949,14 @@ func (a *App) GenerateTakeVideo(id uint) (map[string]interface{}, error) {
 	if err != nil {
 		take.Status = "Failed"
 		models.DB.Save(&take)
+		a.emitTakeUpdated(take.ID)
 		return nil, fmt.Errorf("提交生成任务失败：%v（请检查 API Key/网络/模型是否可用）", err)
 	}
 
 	take.TaskID = taskID
 	take.Status = "Running"
 	models.DB.Save(&take)
+	a.emitTakeUpdated(take.ID)
 
 	return map[string]interface{}{
 		"status":  "submitted",
@@ -1020,6 +1038,7 @@ func (a *App) GetTakeStatus(id uint) (*TakeStatusResult, error) {
 	}
 
 	models.DB.Save(&take)
+	a.emitTakeUpdated(take.ID)
 
 	return &TakeStatusResult{
 		Status:         take.Status,

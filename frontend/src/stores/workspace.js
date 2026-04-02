@@ -1,5 +1,30 @@
 import { defineStore } from 'pinia';
 import { t } from '@/i18n.js';
+import { EventsOff, EventsOn } from '../../wailsjs/runtime/runtime.js';
+
+const TAKE_UPDATED_EVENT = 'spark:take-updated';
+
+function takeNeedsPolling(take) {
+  const status = String(take?.status || '').toLowerCase();
+  const downloadStatus = String(take?.download_status || '').toLowerCase();
+  if (status === 'running' || status === 'queued') return true;
+  return status === 'succeeded' && (downloadStatus === 'pending' || downloadStatus === 'downloading');
+}
+
+function compareByCreatedAt(a, b) {
+  const aTime = new Date(a?.created_at || 0).getTime();
+  const bTime = new Date(b?.created_at || 0).getTime();
+  if (aTime !== bTime) return aTime - bTime;
+  return Number(a?.id || 0) - Number(b?.id || 0);
+}
+
+function pickActiveTake(shot) {
+  const takes = [...(shot?.takes || [])].sort(compareByCreatedAt);
+  for (let index = takes.length - 1; index >= 0; index -= 1) {
+    if (takes[index]?.is_good) return takes[index];
+  }
+  return takes[takes.length - 1] || null;
+}
 
 export const useWorkspaceStore = defineStore('workspace', {
   state: () => ({
@@ -14,6 +39,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     loading: false,
     error: '',
     pollTimer: null,
+    takeEventsBound: false,
     projectVersion: 'v1.x',
     decomposeText: '',
     imageModelDefault: '',
@@ -38,8 +64,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       const ids = [];
       (state.storyboards || []).forEach((shot) => {
         (shot.takes || []).forEach((take) => {
-          const status = (take.status || '').toLowerCase();
-          if (status === 'running' || status === 'queued') ids.push(take.id);
+          if (takeNeedsPolling(take)) ids.push(take.id);
         });
       });
       return ids;
@@ -56,6 +81,66 @@ export const useWorkspaceStore = defineStore('workspace', {
         ...this.selectedTakeByShot,
         [shotId]: takeId,
       };
+    },
+
+    ensureTakeEvents() {
+      if (this.takeEventsBound) return;
+      EventsOn(TAKE_UPDATED_EVENT, (payload) => {
+        if (!payload || Number(payload.storyboard_id || 0) === 0) return;
+        this.applyTakeResponse(payload);
+      });
+      this.takeEventsBound = true;
+    },
+
+    applyTakePatch(takeId, patch) {
+      const targetTakeId = Number(takeId);
+      if (!targetTakeId) return;
+
+      this.storyboards.forEach((shot) => {
+        const takes = shot.takes || [];
+        const index = takes.findIndex((take) => Number(take.id) === targetTakeId);
+        if (index === -1) return;
+
+        const updatedTake = { ...takes[index], ...patch };
+        shot.takes.splice(index, 1, updatedTake);
+        shot.active_take = pickActiveTake(shot);
+      });
+    },
+
+    applyTakeResponse(take) {
+      const storyboardId = Number(take?.storyboard_id || 0);
+      if (!storyboardId) return;
+
+      const shot = this.storyboards.find((item) => Number(item.id) === storyboardId);
+      if (!shot) return;
+
+      if (!Array.isArray(shot.takes)) {
+        shot.takes = [];
+      }
+
+      const nextTake = { ...take };
+      const existingIndex = shot.takes.findIndex((item) => Number(item.id) === Number(nextTake.id));
+      if (existingIndex >= 0) {
+        shot.takes.splice(existingIndex, 1, {
+          ...shot.takes[existingIndex],
+          ...nextTake,
+        });
+      } else {
+        shot.takes.push(nextTake);
+        shot.takes.sort(compareByCreatedAt);
+      }
+
+      shot.active_take = pickActiveTake(shot);
+
+      if (!this.selectedTakeByShot[storyboardId] && shot.active_take?.id) {
+        this.selectTake(storyboardId, shot.active_take.id);
+      }
+    },
+
+    async refreshTake(takeId) {
+      const take = await window.go.main.App.GetTake(Number(takeId));
+      this.applyTakeResponse(take);
+      return take;
     },
 
     async fetchWorkspace(projectId, options = {}) {
@@ -88,6 +173,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           else if (fallback) nextMap[shot.id] = fallback;
         });
         this.selectedTakeByShot = nextMap;
+        this.ensureTakeEvents();
       } catch (err) {
         this.error = String(err?.message || err || t('workspace.load_failed'));
       } finally {
@@ -246,7 +332,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async generateTake(takeId) {
       await window.go.main.App.GenerateTakeVideo(Number(takeId));
-      await this.refreshWorkspace(true);
+      await this.refreshTake(takeId);
     },
 
     async toggleGoodTake(takeId) {
@@ -259,27 +345,29 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     updateTakeStatus(takeId, status) {
-      this.storyboards.forEach((shot) => {
-        const target = (shot.takes || []).find((take) => take.id === takeId);
-        if (target) target.status = status;
-      });
+      this.applyTakePatch(takeId, { status });
     },
 
     startPolling() {
       this.stopPolling();
+      this.ensureTakeEvents();
       this.pollTimer = setInterval(async () => {
         if (!this.projectId) return;
         if (this.runningTakeIds.length === 0) return;
 
         await Promise.all(this.runningTakeIds.map(async (takeId) => {
           try {
-            await window.go.main.App.GetTakeStatus(takeId);
+            const result = await window.go.main.App.GetTakeStatus(takeId);
+            this.applyTakePatch(takeId, {
+              status: result?.status,
+              video_url: result?.video_url,
+              last_frame_url: result?.last_frame_url,
+              download_status: result?.download_status,
+            });
           } catch (err) {
             console.warn('[poll] GetTakeStatus failed', takeId, err);
           }
         }));
-
-        await this.fetchWorkspace(this.projectId, { preserveSelection: true });
       }, 3500);
     },
 
@@ -287,6 +375,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (this.pollTimer) {
         clearInterval(this.pollTimer);
         this.pollTimer = null;
+      }
+      if (this.takeEventsBound) {
+        EventsOff(TAKE_UPDATED_EVENT);
+        this.takeEventsBound = false;
       }
     },
   },
